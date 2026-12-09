@@ -1,9 +1,11 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-import { axiosInstance } from "../lib/axios";
-import { useAuthStore } from "./useAuthStore";
+import { axiosInstance } from "../lib/axios.js";
+import { useAuthStore } from "./useAuthStore.js";
 import toast from "react-hot-toast";
+
+let lastTypingEmitAt = 0;
 
 export const useChatStore = create(
   persist(
@@ -21,6 +23,55 @@ export const useChatStore = create(
       composerText: "",
       isSoundEnabled: true,
       isSendingMedia: false,
+
+      // Phase 3 state
+      typingUsersByConversation: {},
+      replyingTo: null,
+      editingMessage: null,
+      forwardingMessage: null,
+      pinnedMessages: [],
+      isPinsPanelOpen: false,
+      isSearchOpen: false,
+      searchMessagesQuery: "",
+      searchResults: [],
+      isSearchingMessages: false,
+      highlightedMessageId: null,
+
+      // Phase 4 group state
+      isCreateGroupOpen: false,
+      isGroupInfoOpen: false,
+      groupInvitations: [],
+      groupJoinRequests: [],
+
+      setCreateGroupOpen: (open) =>
+        set((state) => ({
+          isCreateGroupOpen: typeof open === "boolean" ? open : !state.isCreateGroupOpen,
+        })),
+      setGroupInfoOpen: (open) =>
+        set((state) => ({
+          isGroupInfoOpen: typeof open === "boolean" ? open : !state.isGroupInfoOpen,
+        })),
+
+      setReplyingTo: (replyingTo) => set({ replyingTo, editingMessage: null }),
+      clearReplyingTo: () => set({ replyingTo: null }),
+      setEditingMessage: (editingMessage) =>
+        set({
+          editingMessage,
+          replyingTo: null,
+          composerText: editingMessage?.text || "",
+        }),
+      clearEditingMessage: () => set({ editingMessage: null, composerText: "" }),
+      setForwardingMessage: (forwardingMessage) => set({ forwardingMessage }),
+      togglePinsPanel: (open) =>
+        set((state) => ({
+          isPinsPanelOpen: typeof open === "boolean" ? open : !state.isPinsPanelOpen,
+        })),
+      toggleSearchPanel: (open) =>
+        set((state) => ({
+          isSearchOpen: typeof open === "boolean" ? open : !state.isSearchOpen,
+          ...(open === false ? { searchMessagesQuery: "", searchResults: [] } : {}),
+        })),
+      setHighlightedMessageId: (highlightedMessageId) => set({ highlightedMessageId }),
 
       getUsers: async () => {
         set({ isUsersLoading: true });
@@ -43,7 +94,7 @@ export const useChatStore = create(
       getConversations: async () => {
         set({ isConversationsLoading: true });
         try {
-          const res = await axiosInstance.get("/messages/conversations");
+          const res = await axiosInstance.get("/conversations");
           set({ conversations: res.data });
         } catch (error) {
           console.log("Error in getConversations", error.message);
@@ -52,12 +103,46 @@ export const useChatStore = create(
         }
       },
 
-      getMessages: async (userId) => {
-        if (!userId) return;
+      openDirectConversation: async (userId) => {
+        if (!userId) return null;
+        try {
+          const res = await axiosInstance.post(`/conversations/direct/${userId}`);
+          const conversation = res.data;
+
+          set((state) => {
+            const exists = state.conversations.some(
+              (c) => String(c._id) === String(conversation._id),
+            );
+            return {
+              conversations: exists
+                ? state.conversations.map((c) =>
+                    String(c._id) === String(conversation._id) ? conversation : c,
+                  )
+                : [conversation, ...state.conversations],
+              activeConversationId: conversation._id,
+              messages:
+                String(state.activeConversationId) === String(conversation._id)
+                  ? state.messages
+                  : [],
+              replyingTo: null,
+              editingMessage: null,
+            };
+          });
+
+          return conversation;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to open conversation");
+          return null;
+        }
+      },
+
+      getMessages: async (conversationId) => {
+        if (!conversationId) return;
         set({ isMessagesLoading: true });
         try {
-          const res = await axiosInstance.get(`/messages/${userId}`);
-          set({ messages: res.data });
+          const res = await axiosInstance.get(`/conversations/${conversationId}/messages`);
+          const loadedMessages = Array.isArray(res.data) ? res.data : res.data?.messages || [];
+          set({ messages: loadedMessages });
         } catch (error) {
           toast.error(error.response?.data?.message || "Failed to load messages");
         } finally {
@@ -65,13 +150,78 @@ export const useChatStore = create(
         }
       },
 
+      getPinnedMessages: async (conversationId) => {
+        if (!conversationId) return;
+        try {
+          const res = await axiosInstance.get(`/conversations/${conversationId}/pins`);
+          set({ pinnedMessages: res.data?.pinnedMessages || [] });
+        } catch (error) {
+          console.log("Error in getPinnedMessages:", error.message);
+        }
+      },
+
+      markConversationAsRead: async (conversationId) => {
+        if (!conversationId) return;
+        try {
+          await axiosInstance.post(`/conversations/${conversationId}/read`);
+        } catch {
+          // Non-fatal background sync
+        }
+      },
+
+      emitTypingStart: (conversationId) => {
+        if (!conversationId) return;
+        const now = Date.now();
+        if (now - lastTypingEmitAt < 1800) return;
+        lastTypingEmitAt = now;
+
+        const socket = useAuthStore.getState().socket;
+        if (socket?.connected) {
+          socket.emit("typing:start", { conversationId });
+        }
+      },
+
+      emitTypingStop: (conversationId) => {
+        if (!conversationId) return;
+        lastTypingEmitAt = 0;
+
+        const socket = useAuthStore.getState().socket;
+        if (socket?.connected) {
+          socket.emit("typing:stop", { conversationId });
+        }
+      },
+
       sendMessage: async (messageData) => {
-        const { selectedUser, messages } = get();
-        if (!selectedUser) return false;
+        const { activeConversationId, messages, replyingTo } = get();
+        if (!activeConversationId) return false;
 
         try {
-          const res = await axiosInstance.post(`/messages/send/${selectedUser._id}`, messageData);
-          set({ messages: [...messages, res.data], composerText: "" });
+          const socketId = useAuthStore.getState().socket?.id;
+          let payload = messageData;
+
+          if (replyingTo?.id) {
+            if (payload instanceof FormData) {
+              payload.append("replyTo", replyingTo.id);
+            } else {
+              payload = { ...payload, replyTo: replyingTo.id };
+            }
+          }
+
+          const res = await axiosInstance.post(
+            `/conversations/${activeConversationId}/messages`,
+            payload,
+            socketId ? { headers: { "x-socket-id": socketId } } : undefined,
+          );
+          const createdMessage = res.data;
+          const alreadyExists = messages.some(
+            (m) => String(m._id) === String(createdMessage._id),
+          );
+          set({
+            messages: alreadyExists ? messages : [...messages, createdMessage],
+            composerText: "",
+            replyingTo: null,
+          });
+          get().emitTypingStop(activeConversationId);
           get().getConversations();
           return true;
         } catch (error) {
@@ -80,26 +230,336 @@ export const useChatStore = create(
         }
       },
 
-      subscribeToMessages: (userId) => {
-        if (!userId) return;
+      editMessage: async (conversationId, messageId, text) => {
+        const trimmed = String(text || "").trim();
+        if (!conversationId || !messageId || !trimmed) return false;
+
+        try {
+          const res = await axiosInstance.patch(
+            `/conversations/${conversationId}/messages/${messageId}`,
+            { text: trimmed },
+          );
+          const updated = res.data;
+          set((state) => ({
+            messages: state.messages.map((m) =>
+              String(m._id) === String(messageId)
+                ? { ...m, text: updated.text, editedAt: updated.editedAt }
+                : m,
+            ),
+            editingMessage: null,
+            composerText: "",
+          }));
+          return true;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to edit message");
+          return false;
+        }
+      },
+
+      deleteMessage: async (conversationId, messageId, scope = "everyone") => {
+        if (!conversationId || !messageId) return false;
+        try {
+          const res = await axiosInstance.delete(
+            `/conversations/${conversationId}/messages/${messageId}?scope=${scope}`,
+          );
+          const data = res.data;
+          set((state) => ({
+            messages:
+              data.scope === "me"
+                ? state.messages.filter((m) => String(m._id) !== String(messageId))
+                : state.messages.map((m) =>
+                    String(m._id) === String(messageId)
+                      ? {
+                          ...m,
+                          text: "",
+                          image: undefined,
+                          video: undefined,
+                          reactions: [],
+                          deletedAt: data.deletedAt || new Date().toISOString(),
+                        }
+                      : m,
+                  ),
+          }));
+          return true;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to delete message");
+          return false;
+        }
+      },
+
+      reactToMessage: async (conversationId, messageId, emoji) => {
+        if (!conversationId || !messageId || !emoji) return false;
+        try {
+          const res = await axiosInstance.post(
+            `/conversations/${conversationId}/messages/${messageId}/reactions`,
+            { emoji },
+          );
+          const reactions = res.data?.reactions || [];
+          set((state) => ({
+            messages: state.messages.map((m) =>
+              String(m._id) === String(messageId) ? { ...m, reactions } : m,
+            ),
+          }));
+          return true;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to update reaction");
+          return false;
+        }
+      },
+
+      forwardMessage: async (sourceConversationId, messageId, targetConversationIds) => {
+        if (!sourceConversationId || !messageId || !targetConversationIds?.length) return false;
+        try {
+          await axiosInstance.post(
+            `/conversations/${sourceConversationId}/messages/${messageId}/forward`,
+            { targetConversationIds },
+          );
+          toast.success(
+            `Forwarded to ${targetConversationIds.length} conversation${
+              targetConversationIds.length > 1 ? "s" : ""
+            }`,
+          );
+          set({ forwardingMessage: null });
+          get().getConversations();
+          return true;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to forward message");
+          return false;
+        }
+      },
+
+      pinMessage: async (conversationId, messageId) => {
+        if (!conversationId || !messageId) return false;
+        try {
+          const res = await axiosInstance.post(
+            `/conversations/${conversationId}/pins/${messageId}`,
+          );
+          set({ pinnedMessages: res.data?.pinnedMessages || [] });
+          toast.success("Message pinned");
+          return true;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to pin message");
+          return false;
+        }
+      },
+
+      unpinMessage: async (conversationId, messageId) => {
+        if (!conversationId || !messageId) return false;
+        try {
+          const res = await axiosInstance.delete(
+            `/conversations/${conversationId}/pins/${messageId}`,
+          );
+          set({ pinnedMessages: res.data?.pinnedMessages || [] });
+          toast.success("Message unpinned");
+          return true;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to unpin message");
+          return false;
+        }
+      },
+
+      searchMessages: async (query, conversationId = "") => {
+        const trimmed = String(query || "").trim();
+        set({ searchMessagesQuery: query });
+
+        if (!trimmed) {
+          set({ searchResults: [], isSearchingMessages: false });
+          return;
+        }
+
+        set({ isSearchingMessages: true });
+        try {
+          const params = new URLSearchParams({ q: trimmed, limit: "20" });
+          if (conversationId) params.set("conversationId", conversationId);
+
+          const res = await axiosInstance.get(`/conversations/search?${params.toString()}`);
+          set({ searchResults: res.data?.results || [] });
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Search failed");
+        } finally {
+          set({ isSearchingMessages: false });
+        }
+      },
+
+      jumpToMessage: async (conversationId, messageId) => {
+        if (!conversationId || !messageId) return;
+        const currentConvId = get().activeConversationId;
+        if (String(currentConvId) !== String(conversationId)) {
+          set({ activeConversationId: conversationId, messages: [] });
+          await get().getMessages(conversationId);
+        }
+        set({ highlightedMessageId: String(messageId), isSearchOpen: false });
+        setTimeout(() => {
+          if (get().highlightedMessageId === String(messageId)) {
+            set({ highlightedMessageId: null });
+          }
+        }, 2500);
+      },
+
+      subscribeToMessages: (conversationId) => {
+        if (!conversationId) return;
 
         const socket = useAuthStore.getState().socket;
         if (!socket) return;
 
-        socket.off("newMessage");
-        socket.on("newMessage", (newMessage) => {
-          // if im not the receiver don't do anything just return
-          if (String(newMessage.senderId) !== String(userId)) return;
+        const events = [
+          "newMessage",
+          "message:status",
+          "message:reaction",
+          "message:updated",
+          "message:deleted",
+          "conversation:pins-updated",
+          "typing:start",
+          "typing:stop",
+        ];
+        events.forEach((ev) => socket.off(ev));
 
-          set({ messages: [...get().messages, newMessage] });
+        socket.on("newMessage", (newMessage) => {
+          const isForActiveConversation =
+            String(newMessage.conversationId) === String(conversationId);
+
+          if (isForActiveConversation) {
+            set((state) => {
+              const alreadyExists = state.messages.some(
+                (m) => String(m._id) === String(newMessage._id),
+              );
+              if (alreadyExists) return state;
+              return { messages: [...state.messages, newMessage] };
+            });
+
+            const authUserId = useAuthStore.getState().authUser?._id;
+            if (authUserId && String(newMessage.senderId) !== String(authUserId)) {
+              get().markConversationAsRead(conversationId);
+            }
+          }
 
           get().getConversations();
+        });
+
+        socket.on("message:status", (payload) => {
+          if (String(payload?.conversationId) !== String(conversationId)) return;
+          const updatesById = new Map(
+            (payload?.updates || []).map((u) => [String(u.messageId), u]),
+          );
+          if (updatesById.size === 0) return;
+
+          set((state) => ({
+            messages: state.messages.map((m) => {
+              const update = updatesById.get(String(m._id));
+              if (!update) return m;
+              const prevReadBy = Array.isArray(m.readBy) ? m.readBy : [];
+              const hasUser = update.readByEntry
+                ? prevReadBy.some((r) => String(r.userId) === String(update.readByEntry.userId))
+                : true;
+              return {
+                ...m,
+                status: update.status || m.status,
+                readBy:
+                  update.readByEntry && !hasUser
+                    ? [...prevReadBy, update.readByEntry]
+                    : prevReadBy,
+              };
+            }),
+          }));
+        });
+
+        socket.on("message:reaction", (payload) => {
+          if (String(payload?.conversationId) !== String(conversationId)) return;
+          set((state) => ({
+            messages: state.messages.map((m) =>
+              String(m._id) === String(payload.messageId)
+                ? { ...m, reactions: payload.reactions || [] }
+                : m,
+            ),
+          }));
+        });
+
+        socket.on("message:updated", (payload) => {
+          if (String(payload?.conversationId) !== String(conversationId)) return;
+          set((state) => ({
+            messages: state.messages.map((m) =>
+              String(m._id) === String(payload.messageId)
+                ? { ...m, text: payload.text, editedAt: payload.editedAt }
+                : m,
+            ),
+          }));
+        });
+
+        socket.on("message:deleted", (payload) => {
+          if (String(payload?.conversationId) !== String(conversationId)) return;
+          set((state) => ({
+            messages:
+              payload.scope === "me"
+                ? state.messages.filter((m) => String(m._id) !== String(payload.messageId))
+                : state.messages.map((m) =>
+                    String(m._id) === String(payload.messageId)
+                      ? {
+                          ...m,
+                          text: "",
+                          image: undefined,
+                          video: undefined,
+                          reactions: [],
+                          deletedAt: payload.deletedAt || new Date().toISOString(),
+                        }
+                      : m,
+                  ),
+          }));
+        });
+
+        socket.on("conversation:pins-updated", (payload) => {
+          if (String(payload?.conversationId) !== String(conversationId)) return;
+          set({ pinnedMessages: payload.pinnedMessages || [] });
+        });
+
+        socket.on("typing:start", (payload) => {
+          const convId = String(payload?.conversationId || "");
+          const typingUserId = String(payload?.userId || "");
+          if (!convId || !typingUserId) return;
+
+          set((state) => {
+            const current = state.typingUsersByConversation[convId] || [];
+            if (current.includes(typingUserId)) return state;
+            return {
+              typingUsersByConversation: {
+                ...state.typingUsersByConversation,
+                [convId]: [...current, typingUserId],
+              },
+            };
+          });
+        });
+
+        socket.on("typing:stop", (payload) => {
+          const convId = String(payload?.conversationId || "");
+          const typingUserId = String(payload?.userId || "");
+          if (!convId || !typingUserId) return;
+
+          set((state) => {
+            const current = state.typingUsersByConversation[convId] || [];
+            if (!current.includes(typingUserId)) return state;
+            return {
+              typingUsersByConversation: {
+                ...state.typingUsersByConversation,
+                [convId]: current.filter((id) => id !== typingUserId),
+              },
+            };
+          });
         });
       },
 
       unsubscribeFromMessages: () => {
         const socket = useAuthStore.getState().socket;
-        socket?.off("newMessage");
+        if (!socket) return;
+        const events = [
+          "newMessage",
+          "message:status",
+          "message:reaction",
+          "message:updated",
+          "message:deleted",
+          "conversation:pins-updated",
+          "typing:start",
+          "typing:stop",
+        ];
+        events.forEach((ev) => socket.off(ev));
       },
 
       setSelectedUser: (selectedUser) => set({ selectedUser }),
@@ -107,11 +567,11 @@ export const useChatStore = create(
       setActiveConversationId: (activeConversationId) => {
         set((state) => ({
           activeConversationId,
-          selectedUser:
-            state.users.find((user) => user._id === activeConversationId) ||
-            state.conversations.find((user) => user._id === activeConversationId) ||
-            null,
           messages: activeConversationId ? state.messages : [],
+          replyingTo: null,
+          editingMessage: null,
+          pinnedMessages: [],
+          isPinsPanelOpen: false,
         }));
       },
 
@@ -120,9 +580,359 @@ export const useChatStore = create(
       setComposerText: (composerText) => set({ composerText }),
       setSoundEnabled: (isSoundEnabled) => set({ isSoundEnabled }),
 
+      // Phase 4 group management actions
+      createGroup: async (formData) => {
+        try {
+          const res = await axiosInstance.post("/groups", formData);
+          const group = res.data;
+          set((state) => {
+            const exists = state.conversations.some((c) => String(c._id) === String(group._id));
+            return {
+              conversations: exists
+                ? state.conversations.map((c) => (String(c._id) === String(group._id) ? group : c))
+                : [group, ...state.conversations],
+              activeConversationId: group._id,
+              messages: [],
+              isCreateGroupOpen: false,
+            };
+          });
+          toast.success(`Group "${group.name}" created`);
+          return group;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to create group");
+          return null;
+        }
+      },
+
+      updateGroup: async (groupId, data) => {
+        try {
+          const res = await axiosInstance.patch(`/groups/${groupId}`, data);
+          const updated = res.data;
+          set((state) => ({
+            conversations: state.conversations.map((c) =>
+              String(c._id) === String(groupId) ? { ...c, ...updated } : c,
+            ),
+          }));
+          toast.success("Group updated");
+          return updated;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to update group");
+          return null;
+        }
+      },
+
+      deleteGroup: async (groupId) => {
+        try {
+          await axiosInstance.delete(`/groups/${groupId}`);
+          set((state) => ({
+            conversations: state.conversations.filter((c) => String(c._id) !== String(groupId)),
+            activeConversationId:
+              String(state.activeConversationId) === String(groupId)
+                ? null
+                : state.activeConversationId,
+            isGroupInfoOpen: false,
+          }));
+          toast.success("Group deactivated");
+          return true;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to deactivate group");
+          return false;
+        }
+      },
+
+      addGroupMembers: async (groupId, userIds) => {
+        try {
+          const res = await axiosInstance.post(`/groups/${groupId}/members`, { userIds });
+          const updated = res.data;
+          set((state) => ({
+            conversations: state.conversations.map((c) =>
+              String(c._id) === String(groupId) ? { ...c, ...updated } : c,
+            ),
+          }));
+          toast.success("Members added");
+          return updated;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to add members");
+          return null;
+        }
+      },
+
+      removeGroupMember: async (groupId, userId) => {
+        try {
+          const res = await axiosInstance.delete(`/groups/${groupId}/members/${userId}`);
+          const updated = res.data;
+          set((state) => ({
+            conversations: state.conversations.map((c) =>
+              String(c._id) === String(groupId) ? { ...c, ...updated } : c,
+            ),
+          }));
+          toast.success("Member removed");
+          return updated;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to remove member");
+          return null;
+        }
+      },
+
+      updateMemberRole: async (groupId, userId, role) => {
+        try {
+          const res = await axiosInstance.patch(`/groups/${groupId}/members/${userId}/role`, {
+            role,
+          });
+          const updated = res.data;
+          set((state) => ({
+            conversations: state.conversations.map((c) =>
+              String(c._id) === String(groupId) ? { ...c, ...updated } : c,
+            ),
+          }));
+          toast.success(`Role updated to ${role}`);
+          return updated;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to update role");
+          return null;
+        }
+      },
+
+      leaveGroup: async (groupId) => {
+        try {
+          await axiosInstance.post(`/groups/${groupId}/leave`);
+          set((state) => ({
+            conversations: state.conversations.filter((c) => String(c._id) !== String(groupId)),
+            activeConversationId:
+              String(state.activeConversationId) === String(groupId)
+                ? null
+                : state.activeConversationId,
+            isGroupInfoOpen: false,
+          }));
+          toast.success("Left group");
+          return true;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to leave group");
+          return false;
+        }
+      },
+
+      transferOwnership: async (groupId, newOwnerId) => {
+        try {
+          const res = await axiosInstance.post(`/groups/${groupId}/transfer-ownership`, {
+            newOwnerId,
+          });
+          const updated = res.data;
+          set((state) => ({
+            conversations: state.conversations.map((c) =>
+              String(c._id) === String(groupId) ? { ...c, ...updated } : c,
+            ),
+          }));
+          toast.success("Ownership transferred");
+          return updated;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to transfer ownership");
+          return null;
+        }
+      },
+
+      getGroupInvitations: async (groupId) => {
+        try {
+          const res = await axiosInstance.get(`/groups/${groupId}/invitations`);
+          set({ groupInvitations: res.data?.invitations || [] });
+        } catch {
+          set({ groupInvitations: [] });
+        }
+      },
+
+      createGroupInvitation: async (groupId, options = {}) => {
+        try {
+          const res = await axiosInstance.post(`/groups/${groupId}/invitations`, options);
+          await get().getGroupInvitations(groupId);
+          return res.data;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to create invitation");
+          return null;
+        }
+      },
+
+      revokeGroupInvitation: async (groupId, invitationId) => {
+        try {
+          await axiosInstance.delete(`/groups/${groupId}/invitations/${invitationId}`);
+          set((state) => ({
+            groupInvitations: state.groupInvitations.filter(
+              (inv) => String(inv._id) !== String(invitationId),
+            ),
+          }));
+          toast.success("Invitation revoked");
+          return true;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to revoke invitation");
+          return false;
+        }
+      },
+
+      getJoinRequests: async (groupId) => {
+        try {
+          const res = await axiosInstance.get(`/groups/${groupId}/join-requests`);
+          set({ groupJoinRequests: res.data?.requests || [] });
+        } catch {
+          set({ groupJoinRequests: [] });
+        }
+      },
+
+      reviewJoinRequest: async (groupId, requestId, action) => {
+        try {
+          await axiosInstance.patch(`/groups/${groupId}/join-requests/${requestId}`, { action });
+          set((state) => ({
+            groupJoinRequests: state.groupJoinRequests.filter(
+              (r) => String(r._id) !== String(requestId),
+            ),
+          }));
+          toast.success(action === "APPROVE" ? "Request approved" : "Request rejected");
+          if (action === "APPROVE") {
+            get().getConversations();
+          }
+          return true;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to review request");
+          return false;
+        }
+      },
+
+      subscribeToGroupEvents: () => {
+        const socket = useAuthStore.getState().socket;
+        if (!socket) return;
+
+        const groupEvents = [
+          "group:created",
+          "group:updated",
+          "group:member-added",
+          "group:member-removed",
+          "group:member-role-updated",
+          "group:member-left",
+          "group:ownership-transferred",
+          "group:invitation-created",
+          "group:join-request-created",
+          "group:join-request-updated",
+        ];
+        groupEvents.forEach((ev) => socket.off(ev));
+
+        const upsertGroup = (group) => {
+          if (!group?._id) return;
+          set((state) => {
+            if (group.isActive === false) {
+              return {
+                conversations: state.conversations.filter(
+                  (c) => String(c._id) !== String(group._id),
+                ),
+                activeConversationId:
+                  String(state.activeConversationId) === String(group._id)
+                    ? null
+                    : state.activeConversationId,
+                isGroupInfoOpen: false,
+              };
+            }
+            const exists = state.conversations.some((c) => String(c._id) === String(group._id));
+            return {
+              conversations: exists
+                ? state.conversations.map((c) =>
+                    String(c._id) === String(group._id) ? { ...c, ...group } : c,
+                  )
+                : [group, ...state.conversations],
+            };
+          });
+        };
+
+        socket.on("group:created", upsertGroup);
+        socket.on("group:updated", upsertGroup);
+        socket.on("group:member-added", (payload) => upsertGroup(payload?.group));
+        socket.on("group:member-role-updated", (payload) => upsertGroup(payload?.group));
+        socket.on("group:ownership-transferred", (payload) => upsertGroup(payload?.group));
+
+        socket.on("group:member-removed", (payload) => {
+          const authUserId = useAuthStore.getState().authUser?._id;
+          if (authUserId && String(payload?.removedUserId) === String(authUserId)) {
+            set((state) => ({
+              conversations: state.conversations.filter(
+                (c) => String(c._id) !== String(payload.groupId),
+              ),
+              activeConversationId:
+                String(state.activeConversationId) === String(payload.groupId)
+                  ? null
+                  : state.activeConversationId,
+              isGroupInfoOpen: false,
+            }));
+            return;
+          }
+          upsertGroup(payload?.group);
+        });
+
+        socket.on("group:member-left", (payload) => {
+          const authUserId = useAuthStore.getState().authUser?._id;
+          if (authUserId && String(payload?.userId) === String(authUserId)) {
+            set((state) => ({
+              conversations: state.conversations.filter(
+                (c) => String(c._id) !== String(payload.groupId),
+              ),
+              activeConversationId:
+                String(state.activeConversationId) === String(payload.groupId)
+                  ? null
+                  : state.activeConversationId,
+              isGroupInfoOpen: false,
+            }));
+            return;
+          }
+          upsertGroup(payload?.group);
+        });
+
+        socket.on("group:invitation-created", (payload) => {
+          if (String(get().activeConversationId) !== String(payload?.groupId)) return;
+          get().getGroupInvitations(payload.groupId);
+        });
+
+        socket.on("group:join-request-created", (payload) => {
+          if (String(get().activeConversationId) !== String(payload?.groupId)) return;
+          set((state) => {
+            const exists = state.groupJoinRequests.some(
+              (r) => String(r._id) === String(payload.request?._id),
+            );
+            return exists
+              ? state
+              : { groupJoinRequests: [payload.request, ...state.groupJoinRequests] };
+          });
+        });
+
+        socket.on("group:join-request-updated", (payload) => {
+          if (String(get().activeConversationId) !== String(payload?.groupId)) return;
+          set((state) => ({
+            groupJoinRequests: state.groupJoinRequests.filter(
+              (r) => String(r._id) !== String(payload.requestId),
+            ),
+          }));
+        });
+      },
+
+      unsubscribeFromGroupEvents: () => {
+        const socket = useAuthStore.getState().socket;
+        if (!socket) return;
+        [
+          "group:created",
+          "group:updated",
+          "group:member-added",
+          "group:member-removed",
+          "group:member-role-updated",
+          "group:member-left",
+          "group:ownership-transferred",
+          "group:invitation-created",
+          "group:join-request-created",
+          "group:join-request-updated",
+        ].forEach((ev) => socket.off(ev));
+      },
+
       sendTextMessage: async (conversationId) => {
-        const messageText = get().composerText.trim();
+        const { editingMessage, composerText } = get();
+        const messageText = composerText.trim();
         if (!conversationId || !messageText) return false;
+
+        if (editingMessage?.id) {
+          return get().editMessage(conversationId, editingMessage.id, messageText);
+        }
 
         return get().sendMessage({ text: messageText });
       },

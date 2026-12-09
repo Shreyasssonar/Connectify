@@ -1,0 +1,260 @@
+import GuestParticipant from "../models/guestParticipant.model.js";
+import Meeting from "../models/meeting.model.js";
+import MeetingParticipant from "../models/meetingParticipant.model.js";
+import { computeEffectiveGuestPermissions } from "../lib/guestAuth.js";
+import { disconnectGuestSockets, getGuestPersonalRoom } from "../lib/guestSignaling.js";
+import {
+  disconnectLiveKitParticipant,
+  ensureMeetingLiveKitRoom,
+  getLiveKitConfig,
+  hasLiveKitConfig,
+  updateLiveKitParticipantPermissions,
+} from "../lib/livekit.js";
+import {
+  LIVEKIT_TOKEN_TTL_SECONDS,
+  buildGuestLiveKitIdentity,
+  buildUserLiveKitIdentity,
+  createLiveKitParticipantToken,
+} from "../lib/livekitToken.js";
+import { io } from "../lib/socket.js";
+import { isValidObjectId } from "./conversation.controller.js";
+
+function isMeetingJoinableNow(meeting) {
+  if (!meeting) return false;
+  if (meeting.status === "LIVE") return true;
+  if (meeting.status !== "SCHEDULED") return false;
+  if (!meeting.scheduledStartAt) return true;
+  const earlyMs = (meeting.settings?.allowEarlyJoinMinutes ?? 15) * 60_000;
+  return Date.now() >= new Date(meeting.scheduledStartAt).getTime() - earlyMs;
+}
+
+export async function generateUserLiveKitToken(req, res) {
+  try {
+    if (!hasLiveKitConfig()) {
+      return res.status(503).json({ message: "LiveKit media server is not configured" });
+    }
+
+    const { meetingId } = req.params;
+    const user = req.user;
+
+    if (!isValidObjectId(meetingId)) {
+      return res.status(400).json({ message: "Invalid meeting ID" });
+    }
+
+    const [meeting, participant] = await Promise.all([
+      Meeting.findById(meetingId),
+      MeetingParticipant.findOne({ meetingId, userId: user._id }),
+    ]);
+
+    if (!meeting) {
+      return res.status(404).json({ message: "Meeting not found" });
+    }
+    if (["ENDED", "CANCELLED", "EXPIRED"].includes(meeting.status)) {
+      return res.status(410).json({ message: `Meeting has ${meeting.status.toLowerCase()}` });
+    }
+    if (!isMeetingJoinableNow(meeting)) {
+      return res.status(403).json({ message: "Meeting is not open for joining yet" });
+    }
+    if (!participant || participant.status === "REMOVED" || participant.status === "DECLINED") {
+      return res.status(403).json({ message: "Not authorized to join this meeting" });
+    }
+
+    const roomName = await ensureMeetingLiveKitRoom(meeting);
+    const identity = buildUserLiveKitIdentity(user._id);
+    const permissions = {
+      canUseMicrophone: true,
+      canUseCamera: true,
+      canChat: true,
+    };
+
+    const token = await createLiveKitParticipantToken({
+      roomName,
+      identity,
+      name: user.fullName,
+      role: participant.role,
+      isGuest: false,
+      permissions,
+    });
+
+    const { url } = getLiveKitConfig();
+    return res.status(200).json({
+      token,
+      url,
+      roomName,
+      identity,
+      permissions,
+      expiresInSeconds: LIVEKIT_TOKEN_TTL_SECONDS,
+    });
+  } catch (error) {
+    console.error("Error in generateUserLiveKitToken:", error.message);
+    return res.status(500).json({ message: "Failed to generate LiveKit token" });
+  }
+}
+
+export async function generateGuestLiveKitToken(req, res) {
+  try {
+    if (!hasLiveKitConfig()) {
+      return res.status(503).json({ message: "LiveKit media server is not configured" });
+    }
+
+    const { guest, meeting } = req;
+
+    if (guest.status !== "ADMITTED" && guest.status !== "JOINED") {
+      return res.status(403).json({ message: "Guest has not been admitted to the meeting" });
+    }
+    if (["ENDED", "CANCELLED", "EXPIRED"].includes(meeting.status)) {
+      return res.status(410).json({ message: `Meeting has ${meeting.status.toLowerCase()}` });
+    }
+    if (!isMeetingJoinableNow(meeting)) {
+      return res.status(403).json({ message: "Meeting is not open for joining yet" });
+    }
+
+    const roomName = await ensureMeetingLiveKitRoom(meeting);
+    const identity = buildGuestLiveKitIdentity(guest.guestId);
+    const permissions = computeEffectiveGuestPermissions(meeting, guest);
+
+    const token = await createLiveKitParticipantToken({
+      roomName,
+      identity,
+      name: guest.displayName,
+      role: "GUEST",
+      isGuest: true,
+      permissions,
+    });
+
+    const { url } = getLiveKitConfig();
+    return res.status(200).json({
+      token,
+      url,
+      roomName,
+      identity,
+      permissions,
+      expiresInSeconds: LIVEKIT_TOKEN_TTL_SECONDS,
+    });
+  } catch (error) {
+    console.error("Error in generateGuestLiveKitToken:", error.message);
+    return res.status(500).json({ message: "Failed to generate guest LiveKit token" });
+  }
+}
+
+export async function updateParticipantMediaPermissions(req, res) {
+  try {
+    const { meetingId, participantId } = req.params;
+    const actor = req.user;
+
+    if (!isValidObjectId(meetingId)) {
+      return res.status(400).json({ message: "Invalid meeting ID" });
+    }
+
+    const [meeting, actorParticipant] = await Promise.all([
+      Meeting.findById(meetingId),
+      MeetingParticipant.findOne({ meetingId, userId: actor._id, status: { $ne: "REMOVED" } }),
+    ]);
+
+    if (!meeting) return res.status(404).json({ message: "Meeting not found" });
+    if (!actorParticipant || (actorParticipant.role !== "HOST" && actorParticipant.role !== "CO_HOST")) {
+      return res.status(403).json({ message: "Only host or co-host can update media permissions" });
+    }
+
+    // Check if target is a GuestParticipant (by guestId)
+    const guest = await GuestParticipant.findOne({ meetingId, guestId: participantId });
+    if (guest) {
+      if (req.body?.canUseMicrophone !== undefined) {
+        guest.permissions.canUseMicrophone = Boolean(req.body.canUseMicrophone);
+      }
+      if (req.body?.canUseCamera !== undefined) {
+        guest.permissions.canUseCamera = Boolean(req.body.canUseCamera);
+      }
+      if (req.body?.canChat !== undefined) {
+        guest.permissions.canChat = Boolean(req.body.canChat);
+      }
+
+      const effective = computeEffectiveGuestPermissions(meeting, guest);
+      if (meeting.livekitRoomName && hasLiveKitConfig()) {
+        await updateLiveKitParticipantPermissions(
+          meeting.livekitRoomName,
+          buildGuestLiveKitIdentity(guest.guestId),
+          effective,
+        );
+      }
+      await guest.save();
+
+      io.to(getGuestPersonalRoom(guest.guestId)).emit("guest:permission-updated", {
+        meetingId: String(meetingId),
+        permissions: effective,
+      });
+
+      return res.status(200).json({ participantId, permissions: effective });
+    }
+
+    return res.status(404).json({ message: "Target participant not found" });
+  } catch (error) {
+    console.error("Error in updateParticipantMediaPermissions:", error.message);
+    return res.status(500).json({ message: "Failed to update media permissions" });
+  }
+}
+
+export async function disconnectParticipantFromRoom(req, res) {
+  try {
+    const { meetingId, participantId } = req.params;
+    const actor = req.user;
+
+    if (!isValidObjectId(meetingId)) {
+      return res.status(400).json({ message: "Invalid meeting ID" });
+    }
+
+    const [meeting, actorParticipant] = await Promise.all([
+      Meeting.findById(meetingId),
+      MeetingParticipant.findOne({ meetingId, userId: actor._id, status: { $ne: "REMOVED" } }),
+    ]);
+
+    if (!meeting) return res.status(404).json({ message: "Meeting not found" });
+    if (!actorParticipant || (actorParticipant.role !== "HOST" && actorParticipant.role !== "CO_HOST")) {
+      return res.status(403).json({ message: "Only host or co-host can disconnect participants" });
+    }
+
+    const guest = await GuestParticipant.findOne({ meetingId, guestId: participantId });
+    if (guest) {
+      guest.status = "REMOVED";
+      guest.removedAt = new Date();
+      guest.tokenVersion += 1;
+      await guest.save();
+
+      if (meeting.livekitRoomName) {
+        await disconnectLiveKitParticipant(
+          meeting.livekitRoomName,
+          buildGuestLiveKitIdentity(guest.guestId),
+        );
+      }
+      disconnectGuestSockets(io, guest.guestId, "guest:removed", {
+        meetingId: String(meetingId),
+        guestId: guest.guestId,
+      });
+      return res.status(200).json({ message: "Guest disconnected from meeting" });
+    }
+
+    if (isValidObjectId(participantId)) {
+      const target = await MeetingParticipant.findOne({ meetingId, userId: participantId });
+      if (!target) return res.status(404).json({ message: "Participant not found" });
+      if (target.role === "HOST") {
+        return res.status(403).json({ message: "Cannot disconnect the host" });
+      }
+      target.status = "REMOVED";
+      target.leftAt = new Date();
+      await target.save();
+
+      if (meeting.livekitRoomName) {
+        await disconnectLiveKitParticipant(
+          meeting.livekitRoomName,
+          buildUserLiveKitIdentity(participantId),
+        );
+      }
+      return res.status(200).json({ message: "Participant disconnected from meeting" });
+    }
+
+    return res.status(404).json({ message: "Participant not found" });
+  } catch (error) {
+    console.error("Error in disconnectParticipantFromRoom:", error.message);
+    return res.status(500).json({ message: "Failed to disconnect participant" });
+  }
+}

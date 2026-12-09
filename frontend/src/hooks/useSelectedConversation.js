@@ -5,38 +5,120 @@ import { useAuthStore } from "../store/useAuthStore";
 
 // John Doe -> JD
 export function getInitials(name) {
-  return name
+  return String(name || "")
     .split(" ")
     .filter(Boolean)
     .map((namePart) => namePart[0])
     .join("");
 }
 
-// mapUserToConversation is an adapter — it converts the raw backend shapes (a user document + an array of message documents) into the clean view-model that the chat UI components expect to render.
+export function getConversationDisplay(conversation, authUser, onlineUsers) {
+  if (!conversation) return null;
 
-// Two transformations happen:
-// 1. Messages → UI messages
-// 2. User → peer
+  const members = Array.isArray(conversation.members) ? conversation.members : [];
+  if (conversation.type === "GROUP") {
+    const name = conversation.name || "Group Chat";
+    const otherMembers = members.filter((m) => String(m._id) !== String(authUser?._id));
+    const onlineMembers = otherMembers.filter((m) => onlineUsers.includes(String(m._id)));
+    return {
+      name,
+      subtitle: `${members.length} members • ${onlineMembers.length} online`,
+      avatarUrl: conversation.avatar || "",
+      initials: getInitials(name),
+      isOnline: onlineMembers.length > 0,
+      onlineCount: onlineMembers.length,
+      memberCount: members.length,
+    };
+  }
 
-function mapUserToConversation({ user, messages, authUser, onlineUsers }) {
-  const mappedMessages = messages.map((message) => ({
-    id: message._id,
-    role: String(message.senderId) === String(authUser?._id) ? "me" : "them",
-    text: message.text || "",
-    time: formatMessageTime(message.createdAt),
-    imageUrl: message.image,
-    videoUrl: message.video,
-  }));
+  const peer =
+    members.find((m) => String(m._id) !== String(authUser?._id)) ||
+    members[0] || { fullName: "Direct Chat", email: "", profilePic: "" };
 
   return {
-    id: user._id,
-    peer: {
-      name: user.fullName,
-      subtitle: user.email,
-      isOnline: onlineUsers.includes(user._id),
-      avatarUrl: user.profilePic,
-      initials: getInitials(user.fullName),
-    },
+    name: peer.fullName || "Direct Chat",
+    subtitle: peer.email || "",
+    avatarUrl: peer.profilePic || "",
+    initials: getInitials(peer.fullName || "DC"),
+    isOnline: peer._id ? onlineUsers.includes(String(peer._id)) : false,
+    onlineCount: peer._id && onlineUsers.includes(String(peer._id)) ? 1 : 0,
+    memberCount: members.length,
+  };
+}
+
+function mapConversationToViewModel({
+  conversation,
+  messages,
+  authUser,
+  onlineUsers,
+  pinnedMessages,
+  typingUserIds,
+}) {
+  const members = Array.isArray(conversation.members) ? conversation.members : [];
+  const memberNameById = new Map(members.map((m) => [String(m._id), m.fullName || "Someone"]));
+  const pinnedIds = new Set(
+    (pinnedMessages || []).map((p) => String(p.messageId?._id || p.messageId)),
+  );
+  const myMembership = members.find((m) => String(m._id) === String(authUser?._id));
+  const myRole = myMembership?.role || "MEMBER";
+
+  const canSendMessages =
+    conversation.type !== "GROUP" ||
+    myRole === "OWNER" ||
+    myRole === "ADMIN" ||
+    conversation.settings?.allowMemberMessages !== false;
+
+  const mappedMessages = messages.map((message) => {
+    const senderId = String(message.senderId?._id || message.senderId);
+    const replyTarget = message.replyTo && typeof message.replyTo === "object" ? message.replyTo : null;
+
+    return {
+      id: message._id,
+      conversationId: message.conversationId || conversation._id,
+      senderId,
+      senderName: memberNameById.get(senderId) || "User",
+      role: senderId === String(authUser?._id) ? "me" : "them",
+      messageType: message.messageType || "TEXT",
+      systemData: message.systemData || null,
+      text: message.text || "",
+      time: formatMessageTime(message.createdAt),
+      createdAt: message.createdAt,
+      imageUrl: message.image,
+      videoUrl: message.video,
+      status: message.status || "SENT",
+      readBy: Array.isArray(message.readBy) ? message.readBy : [],
+      reactions: Array.isArray(message.reactions) ? message.reactions : [],
+      replyTo: replyTarget
+        ? {
+            id: replyTarget._id,
+            text: replyTarget.deletedAt ? "This message was deleted" : replyTarget.text || "",
+            hasMedia: Boolean(replyTarget.image || replyTarget.video),
+            senderName: memberNameById.get(String(replyTarget.senderId)) || "User",
+            isDeleted: Boolean(replyTarget.deletedAt),
+          }
+        : null,
+      forwardedFrom: message.forwardedFrom?.messageId ? message.forwardedFrom : null,
+      editedAt: message.editedAt || null,
+      deletedAt: message.deletedAt || null,
+      isPinned: pinnedIds.has(String(message._id)),
+    };
+  });
+
+  const peer = getConversationDisplay(conversation, authUser, onlineUsers);
+  const typingNames = (typingUserIds || [])
+    .filter((id) => String(id) !== String(authUser?._id))
+    .map((id) => memberNameById.get(String(id)) || "Someone");
+
+  return {
+    id: conversation._id,
+    type: conversation.type || "DIRECT",
+    description: conversation.description || "",
+    settings: conversation.settings || {},
+    myRole,
+    canSendMessages,
+    members,
+    peer,
+    typingNames,
     messages: mappedMessages,
   };
 }
@@ -44,21 +126,32 @@ function mapUserToConversation({ user, messages, authUser, onlineUsers }) {
 export function useSelectedConversation() {
   const activeConversationId = useChatStore((state) => state.activeConversationId);
   const conversations = useChatStore((state) => state.conversations);
-  const users = useChatStore((state) => state.users);
   const messages = useChatStore((state) => state.messages);
+  const pinnedMessages = useChatStore((state) => state.pinnedMessages);
+  const typingUsersByConversation = useChatStore((state) => state.typingUsersByConversation);
 
   const authUser = useAuthStore((state) => state.authUser);
   const onlineUsers = useAuthStore((state) => state.onlineUsers);
 
   const isLargeScreen = useMediaQuery("(min-width: 1024px)");
 
-  const selectedUser = activeConversationId
-    ? users.find((user) => user._id === activeConversationId) ||
-      conversations.find((user) => user._id === activeConversationId)
+  const selectedConversation = activeConversationId
+    ? conversations.find((conv) => String(conv._id) === String(activeConversationId)) || null
     : null;
 
-  const activeConversation = selectedUser
-    ? mapUserToConversation({ user: selectedUser, messages, authUser, onlineUsers })
+  const typingUserIds = activeConversationId
+    ? typingUsersByConversation[String(activeConversationId)] || []
+    : [];
+
+  const activeConversation = selectedConversation
+    ? mapConversationToViewModel({
+        conversation: selectedConversation,
+        messages,
+        authUser,
+        onlineUsers,
+        pinnedMessages,
+        typingUserIds,
+      })
     : null;
 
   return {

@@ -1,12 +1,48 @@
-import { getInitials, useSelectedConversation } from "../../hooks/useSelectedConversation";
+import {
+  getConversationDisplay,
+  getInitials,
+  useSelectedConversation,
+} from "../../hooks/useSelectedConversation";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useChatStore } from "../../store/useChatStore";
 import { APP_NAME, AppLogo } from "../AppLogo";
 import { UserButton } from "@clerk/react";
 
-import { SearchField, Tabs } from "@heroui/react";
-import { MessageSquareIcon, UsersIcon } from "lucide-react";
+import { Button, SearchField, Tabs } from "@heroui/react";
+import { CalendarIcon, MessageSquareIcon, PlusIcon, UsersIcon } from "lucide-react";
+import { Link } from "react-router";
 import { ConversationRow } from "./ConversationRow";
+import { formatMessageTime } from "../../lib/utils";
+
+function mapConversationForList(conversation, authUser, onlineUsers) {
+  const display = getConversationDisplay(conversation, authUser, onlineUsers);
+  const lastMsg = conversation.lastMessage;
+  const lastMessageText = lastMsg
+    ? lastMsg.deletedAt
+      ? "Message deleted"
+      : lastMsg.text || (lastMsg.image ? "Photo" : lastMsg.video ? "Video" : "")
+    : conversation.type === "GROUP"
+      ? `${display.memberCount} members`
+      : "";
+
+  return {
+    conversationId: conversation._id,
+    id: conversation._id,
+    name: display.name,
+    avatarUrl: display.avatarUrl,
+    initials: display.initials,
+    isOnline: display.isOnline,
+    subtitle: lastMessageText,
+    lastMessageTime: conversation.lastMessageAt ? formatMessageTime(conversation.lastMessageAt) : "",
+    unreadCount: conversation.unreadCount || 0,
+    peer: {
+      name: display.name,
+      avatarUrl: display.avatarUrl,
+      initials: display.initials,
+      isOnline: display.isOnline,
+    },
+  };
+}
 
 function mapUserForList(user, onlineUsers) {
   return {
@@ -15,20 +51,18 @@ function mapUserForList(user, onlineUsers) {
     name: user.fullName,
     avatarUrl: user.profilePic,
     initials: getInitials(user.fullName),
-    isOnline: onlineUsers.includes(user._id),
+    isOnline: onlineUsers.includes(String(user._id)),
     peer: {
       name: user.fullName,
       avatarUrl: user.profilePic,
       initials: getInitials(user.fullName),
-      isOnline: onlineUsers.includes(user._id),
+      isOnline: onlineUsers.includes(String(user._id)),
     },
   };
 }
 
 function ChatSidebar() {
   const conversations = useChatStore((state) => state.conversations);
-
-  console.log(conversations);
   const users = useChatStore((state) => state.users);
 
   const searchQuery = useChatStore((state) => state.searchQuery);
@@ -38,14 +72,19 @@ function ChatSidebar() {
   const setSidebarTab = useChatStore((state) => state.setSidebarTab);
 
   const setActiveConversationId = useChatStore((state) => state.setActiveConversationId);
+  const openDirectConversation = useChatStore((state) => state.openDirectConversation);
+  const setCreateGroupOpen = useChatStore((state) => state.setCreateGroupOpen);
 
+  const authUser = useAuthStore((state) => state.authUser);
   const onlineUsers = useAuthStore((state) => state.onlineUsers);
 
   const { activeConversationId, isLargeScreen } = useSelectedConversation();
 
   const normalizedSearchQuery = searchQuery.trim().toLowerCase();
 
-  const conversationUsers = conversations.map((user) => mapUserForList(user, onlineUsers));
+  const conversationUsers = conversations.map((conversation) =>
+    mapConversationForList(conversation, authUser, onlineUsers),
+  );
   const allUsers = users.map((user) => mapUserForList(user, onlineUsers));
 
   const filteredConversations = normalizedSearchQuery
@@ -70,6 +109,24 @@ function ChatSidebar() {
           <p className="flex-1 truncate text-lg font-bold tracking-tight sm:text-[22px]">
             {APP_NAME}
           </p>
+          <Link
+            to="/meetings"
+            title="Meetings"
+            aria-label="Meetings"
+            className="inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-surface hover:text-foreground"
+          >
+            <CalendarIcon className="size-4.5" strokeWidth={2} />
+          </Link>
+          <Button
+            variant="ghost"
+            size="sm"
+            isIconOnly
+            aria-label="New group"
+            title="New group"
+            onPress={() => setCreateGroupOpen(true)}
+          >
+            <PlusIcon className="size-4.5" strokeWidth={2.2} />
+          </Button>
           <UserButton
             appearance={{
               elements: {
@@ -141,10 +198,10 @@ function ChatSidebar() {
           ) : (
             filteredUsers.map((user) => (
               <ConversationRow
-                key={user.conversationId}
+                key={user.id}
                 user={user}
-                selected={user.conversationId === activeConversationId}
-                onSelect={() => setActiveConversationId(user.conversationId)}
+                selected={false}
+                onSelect={() => openDirectConversation(user.id)}
               />
             ))
           )}

@@ -7,7 +7,9 @@
     "build": "rm -rf dist && cp -R src dist",
     "dev": "nodemon src/index.js",
     "start": "node src/index.js",
-    "db:seed": "node src/seeds/user.seed.js"
+    "test": "node --test",
+    "db:seed": "node src/seeds/user.seed.js",
+    "db:migrate-conversations": "node src/scripts/migrateDirectMessages.js"
   },
   "keywords": [],
   "author": "",
@@ -20,6 +22,7 @@
     "cron": "^4.4.0",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
+    "livekit-server-sdk": "^2.20.2",
     "mongoose": "^9.6.3",
     "multer": "^2.1.1",
     "socket.io": "^4.8.3"

@@ -1,0 +1,160 @@
+import { Button } from "@heroui/react";
+import { useAuth, useClerk } from "@clerk/react";
+import { UsersIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useNavigate, useParams } from "react-router";
+import { useGuestMeetingStore } from "../store/useGuestMeetingStore";
+import { GuestEntryForm } from "../components/guest/GuestEntryForm";
+import { GuestWaitingRoom } from "../components/guest/GuestWaitingRoom";
+import { GuestMeetingLobby } from "../components/guest/GuestMeetingLobby";
+import { GuestAccessDenied } from "../components/guest/GuestAccessDenied";
+import { GuestSessionExpired } from "../components/guest/GuestSessionExpired";
+import MeetingRoomPage from "./MeetingRoomPage";
+import PageLoader from "../components/PageLoader";
+
+export default function MeetingGuestJoinPage() {
+  const { token } = useParams();
+  const navigate = useNavigate();
+  const { isSignedIn, isLoaded } = useAuth();
+  const clerk = useClerk();
+
+  const invitationPreview = useGuestMeetingStore((state) => state.invitationPreview);
+  const guestToken = useGuestMeetingStore((state) => state.guestToken);
+  const guest = useGuestMeetingStore((state) => state.guest);
+  const meeting = useGuestMeetingStore((state) => state.meeting);
+  const participants = useGuestMeetingStore((state) => state.participants);
+  const isLoading = useGuestMeetingStore((state) => state.isLoading);
+  const isJoining = useGuestMeetingStore((state) => state.isJoining);
+  const error = useGuestMeetingStore((state) => state.error);
+  const terminalReason = useGuestMeetingStore((state) => state.terminalReason);
+  const validateInvitation = useGuestMeetingStore((state) => state.validateInvitation);
+  const resumeOrFetchSession = useGuestMeetingStore((state) => state.resumeOrFetchSession);
+  const joinAsGuest = useGuestMeetingStore((state) => state.joinAsGuest);
+  const leaveMeeting = useGuestMeetingStore((state) => state.leaveMeeting);
+  const disconnectGuestSocket = useGuestMeetingStore((state) => state.disconnectGuestSocket);
+
+  const [mode, setMode] = useState("choice"); // choice | guest-form
+  const [inMediaRoom, setInMediaRoom] = useState(false);
+
+  useEffect(() => {
+    if (!token) return;
+    validateInvitation(token);
+    resumeOrFetchSession(token);
+    if (inMediaRoom && guestToken && (guest?.status === "ADMITTED" || guest?.status === "JOINED")) {
+    return (
+      <MeetingRoomPage
+        isGuest
+        guestToken={guestToken}
+        guestMeeting={meeting}
+        onGuestLeave={() => {
+          setInMediaRoom(false);
+          leaveMeeting(token);
+        }}
+      />
+    );
+  }
+
+  return () => {
+      disconnectGuestSocket();
+    };
+  }, [token, validateInvitation, resumeOrFetchSession, disconnectGuestSocket]);
+
+  if (!isLoaded || isLoading) return <PageLoader />;
+
+  const handleSignInOption = () => {
+    const meetingCode = invitationPreview?.meeting?.meetingCode;
+    const targetUrl = meetingCode ? `/meetings/join/${meetingCode}` : "/";
+    if (isSignedIn) {
+      navigate(targetUrl);
+      return;
+    }
+    clerk.openSignIn({
+      fallbackRedirectUrl: targetUrl,
+      forceRedirectUrl: targetUrl,
+    });
+  };
+
+  if (inMediaRoom && guestToken && (guest?.status === "ADMITTED" || guest?.status === "JOINED")) {
+    return (
+      <MeetingRoomPage
+        isGuest
+        guestToken={guestToken}
+        guestMeeting={meeting}
+        onGuestLeave={() => {
+          setInMediaRoom(false);
+          leaveMeeting(token);
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className="flex min-h-dvh items-center justify-center bg-background p-4 text-foreground">
+      <div className="w-full max-w-md rounded-2xl border border-border bg-surface p-6 shadow-xl">
+        {terminalReason === "EXPIRED" ? (
+          <GuestSessionExpired />
+        ) : terminalReason ? (
+          <GuestAccessDenied reason={terminalReason} />
+        ) : guest?.status === "WAITING" ? (
+          <GuestWaitingRoom
+            meetingTitle={meeting?.title}
+            hostName={invitationPreview?.meeting?.hostName}
+            displayName={guest.displayName}
+            onLeave={() => leaveMeeting(token)}
+          />
+        ) : guest?.status === "ADMITTED" || guest?.status === "JOINED" ? (
+          <GuestMeetingLobby
+            meeting={meeting}
+            guest={guest}
+            participants={participants}
+            onEnterMediaRoom={() => setInMediaRoom(true)}
+            onLeave={() => leaveMeeting(token)}
+          />
+        ) : error ? (
+          <div className="space-y-3 text-center">
+            <UsersIcon className="mx-auto size-10 text-muted" />
+            <h1 className="text-lg font-bold">Invitation Unavailable</h1>
+            <p className="text-sm text-muted">{error}</p>
+          </div>
+        ) : invitationPreview?.meeting ? (
+          <div className="space-y-4 text-center">
+            <UsersIcon className="mx-auto size-10 text-accent" />
+            <div>
+              <h1 className="text-xl font-bold">{invitationPreview.meeting.title}</h1>
+              <p className="mt-1 text-xs text-muted">
+                Hosted by {invitationPreview.meeting.hostName}
+              </p>
+              {invitationPreview.meeting.description ? (
+                <p className="mt-2 text-sm text-muted">
+                  {invitationPreview.meeting.description}
+                </p>
+              ) : null}
+            </div>
+
+            {mode === "choice" ? (
+              <div className="space-y-2.5 pt-2">
+                <Button variant="primary" fullWidth onPress={() => setMode("guest-form")}>
+                  Continue as Guest
+                </Button>
+                <Button variant="secondary" fullWidth onPress={handleSignInOption}>
+                  {isSignedIn ? "Join with Connectify Account" : "Sign in to Connectify"}
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-3 pt-2">
+                <GuestEntryForm
+                  allowGuestEmail={invitationPreview.meeting.allowGuestEmail}
+                  isJoining={isJoining}
+                  onSubmit={(form) => joinAsGuest(token, form)}
+                />
+                <Button variant="ghost" size="sm" fullWidth onPress={() => setMode("choice")}>
+                  Back
+                </Button>
+              </div>
+            )}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
