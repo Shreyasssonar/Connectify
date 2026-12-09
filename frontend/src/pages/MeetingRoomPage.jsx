@@ -4,6 +4,8 @@ import { Button } from "@heroui/react";
 import { useEffect } from "react";
 import { useNavigate, useParams } from "react-router";
 import toast from "react-hot-toast";
+import { useAuthStore } from "../store/useAuthStore";
+import { useGuestMeetingStore } from "../store/useGuestMeetingStore";
 import { useLiveKitMeetingStore } from "../store/useLiveKitMeetingStore";
 import { useMeetingStore } from "../store/useMeetingStore";
 import { MeetingRoomHeader } from "../components/livekit/MeetingRoomHeader";
@@ -11,23 +13,63 @@ import { MeetingVideoGrid } from "../components/livekit/MeetingVideoGrid";
 import { MeetingMediaControls } from "../components/livekit/MeetingMediaControls";
 import { MeetingAudioRenderer } from "../components/livekit/MeetingAudioRenderer";
 import { MeetingLeaveConfirmation } from "../components/livekit/MeetingLeaveConfirmation";
+import { MeetingChatPanel } from "../components/livekit/MeetingChatPanel";
+import { MeetingHostSidebar } from "../components/livekit/MeetingHostSidebar";
 import PageLoader from "../components/PageLoader";
 
-function MeetingRoomInner({ title, status, permissions, onRequestLeave }) {
+function MeetingRoomInner({
+  title,
+  status,
+  permissions,
+  isGuest,
+  meetingId,
+  guestToken,
+  currentSenderId,
+  isModerator,
+  isHost,
+  onRequestLeave,
+  onMeetingEnded,
+}) {
   const connectionState = useConnectionState();
   const participants = useParticipants();
+  const isLocked = useLiveKitMeetingStore((state) => state.isLocked);
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-zinc-950">
       <MeetingRoomHeader
         title={title}
         status={status}
+        isLocked={isLocked}
         connectionState={connectionState}
         participantCount={participants.length}
       />
-      <MeetingVideoGrid />
+
+      <div className="flex flex-1 overflow-hidden">
+        <MeetingVideoGrid />
+        <MeetingChatPanel
+          isGuest={isGuest}
+          meetingId={meetingId}
+          guestToken={guestToken}
+          currentSenderId={currentSenderId}
+          canChat={permissions.canChat !== false}
+          isModerator={isModerator}
+        />
+        <MeetingHostSidebar
+          meetingId={meetingId}
+          isModerator={isModerator}
+          isHost={isHost}
+          onMeetingEnded={onMeetingEnded}
+        />
+      </div>
+
       <MeetingAudioRenderer />
-      <MeetingMediaControls permissions={permissions} onRequestLeave={onRequestLeave} />
+      <MeetingMediaControls
+        permissions={permissions}
+        isGuest={isGuest}
+        meetingId={meetingId}
+        guestToken={guestToken}
+        onRequestLeave={onRequestLeave}
+      />
     </div>
   );
 }
@@ -41,6 +83,11 @@ export default function MeetingRoomPage({
   const { meetingId: paramMeetingId } = useParams();
   const navigate = useNavigate();
 
+  const authUser = useAuthStore((state) => state.authUser);
+  const authSocket = useAuthStore((state) => state.socket);
+  const guestSocket = useGuestMeetingStore((state) => state.socket);
+  const guestProfile = useGuestMeetingStore((state) => state.guest);
+
   const livekitToken = useLiveKitMeetingStore((state) => state.livekitToken);
   const livekitUrl = useLiveKitMeetingStore((state) => state.livekitUrl);
   const permissions = useLiveKitMeetingStore((state) => state.permissions);
@@ -50,6 +97,10 @@ export default function MeetingRoomPage({
   const setLeaveConfirmOpen = useLiveKitMeetingStore((state) => state.setLeaveConfirmOpen);
   const fetchUserLiveKitToken = useLiveKitMeetingStore((state) => state.fetchUserLiveKitToken);
   const fetchGuestLiveKitToken = useLiveKitMeetingStore((state) => state.fetchGuestLiveKitToken);
+  const subscribeToRoomEvents = useLiveKitMeetingStore((state) => state.subscribeToRoomEvents);
+  const unsubscribeFromRoomEvents = useLiveKitMeetingStore(
+    (state) => state.unsubscribeFromRoomEvents,
+  );
   const resetLiveKitSession = useLiveKitMeetingStore((state) => state.resetLiveKitSession);
 
   const activeMeeting = useMeetingStore((state) => state.activeMeeting);
@@ -58,6 +109,11 @@ export default function MeetingRoomPage({
 
   const meetingId = isGuest ? guestMeeting?._id : paramMeetingId;
   const meeting = isGuest ? guestMeeting : activeMeeting;
+  const activeSocket = isGuest ? guestSocket : authSocket;
+  const isHost = !isGuest && activeMeeting?.myRole === "HOST";
+  const isModerator =
+    !isGuest && (activeMeeting?.myRole === "HOST" || activeMeeting?.myRole === "CO_HOST");
+  const currentSenderId = isGuest ? guestProfile?.guestId : authUser?._id;
 
   useEffect(() => {
     let refreshTimer = null;
@@ -73,7 +129,6 @@ export default function MeetingRoomPage({
 
     init();
 
-    // Refresh short-lived 15m LiveKit token at 12 minutes after revalidating authorization
     refreshTimer = setInterval(() => {
       if (isGuest && guestToken) {
         fetchGuestLiveKitToken(guestToken);
@@ -93,6 +148,29 @@ export default function MeetingRoomPage({
     fetchGuestLiveKitToken,
     fetchUserLiveKitToken,
     fetchMeetingById,
+    resetLiveKitSession,
+  ]);
+
+  useEffect(() => {
+    if (!activeSocket || !meetingId) return;
+    subscribeToRoomEvents(activeSocket, {
+      meetingId,
+      onForceDisconnect: (reason) => {
+        toast.error(reason || "Meeting ended");
+        resetLiveKitSession();
+        if (isGuest) onGuestLeave?.();
+        else navigate(`/meetings/${meetingId}`);
+      },
+    });
+    return () => unsubscribeFromRoomEvents(activeSocket);
+  }, [
+    activeSocket,
+    meetingId,
+    isGuest,
+    onGuestLeave,
+    navigate,
+    subscribeToRoomEvents,
+    unsubscribeFromRoomEvents,
     resetLiveKitSession,
   ]);
 
@@ -148,7 +226,17 @@ export default function MeetingRoomPage({
           title={meeting?.title || "Connectify Meeting"}
           status={meeting?.status || "LIVE"}
           permissions={permissions}
+          isGuest={isGuest}
+          meetingId={meetingId}
+          guestToken={guestToken}
+          currentSenderId={currentSenderId}
+          isModerator={isModerator}
+          isHost={isHost}
           onRequestLeave={() => setLeaveConfirmOpen(true)}
+          onMeetingEnded={() => {
+            resetLiveKitSession();
+            navigate(`/meetings/${meetingId}`);
+          }}
         />
       </LiveKitRoom>
 

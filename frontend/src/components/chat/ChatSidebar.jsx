@@ -9,7 +9,7 @@ import { APP_NAME, AppLogo } from "../AppLogo";
 import { UserButton } from "@clerk/react";
 
 import { Button, SearchField, Tabs } from "@heroui/react";
-import { CalendarIcon, MessageSquareIcon, PlusIcon, UsersIcon } from "lucide-react";
+import { CalendarIcon, MessageSquareIcon, PlusIcon, UserSearchIcon, UsersIcon } from "lucide-react";
 import { Link } from "react-router";
 import { ConversationRow } from "./ConversationRow";
 import { formatMessageTime } from "../../lib/utils";
@@ -109,6 +109,14 @@ function ChatSidebar() {
           <p className="flex-1 truncate text-lg font-bold tracking-tight sm:text-[22px]">
             {APP_NAME}
           </p>
+          <Link
+            to="/find-people"
+            title="Find People"
+            aria-label="Find People"
+            className="inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-surface hover:text-foreground"
+          >
+            <UserSearchIcon className="size-4.5" strokeWidth={2} />
+          </Link>
           <Link
             to="/meetings"
             title="Meetings"

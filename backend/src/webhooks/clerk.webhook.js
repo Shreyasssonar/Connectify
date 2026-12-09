@@ -33,10 +33,21 @@ router.post("/", async (req, res) => {
       const fullName =
         [u.first_name, u.last_name].filter(Boolean).join(" ") || u.username || email?.split("@")[0];
 
+      const normalizedUsername =
+        typeof u.username === "string" && /^[a-z0-9_]{3,30}$/i.test(u.username.trim())
+          ? u.username.trim().toLowerCase()
+          : undefined;
+
       await User.findOneAndUpdate(
         { clerkId: u.id },
-        { clerkId: u.id, email, fullName, profilePic: u.image_url },
-        { new: true, upsert: true, setDefaultsOnInsert: true },
+        {
+          clerkId: u.id,
+          email: email?.toLowerCase(),
+          fullName,
+          profilePic: u.image_url,
+          ...(normalizedUsername ? { username: normalizedUsername } : {}),
+        },
+        { returnDocument: "after", upsert: true, setDefaultsOnInsert: true },
       );
     }
 

@@ -261,9 +261,20 @@ export async function createOrGetDirectConversation(req, res) {
       return res.status(400).json({ message: "Cannot create a direct conversation with yourself" });
     }
 
-    const targetUser = await User.findById(targetUserId).select("_id");
-    if (!targetUser) {
+    const targetUser = await User.findById(targetUserId).select("_id isActive blockedUsers");
+    if (!targetUser || targetUser.isActive === false) {
       return res.status(404).json({ message: "User not found" });
+    }
+
+    const iBlockedTarget =
+      Array.isArray(req.user.blockedUsers) &&
+      req.user.blockedUsers.some((id) => String(id) === String(targetUserId));
+    const targetBlockedMe =
+      Array.isArray(targetUser.blockedUsers) &&
+      targetUser.blockedUsers.some((id) => String(id) === String(myId));
+
+    if (iBlockedTarget || targetBlockedMe) {
+      return res.status(403).json({ message: "Cannot start a conversation with this user" });
     }
 
     const { conversation, members, created } = await findOrCreateDirectConversation(

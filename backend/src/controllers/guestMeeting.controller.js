@@ -20,6 +20,7 @@ import {
 } from "../lib/livekit.js";
 import { buildGuestLiveKitIdentity } from "../lib/livekitToken.js";
 import { isValidObjectId } from "./conversation.controller.js";
+import { clearActiveScreenShareIfOwned } from "./meetingModeration.controller.js";
 
 const publicValidationLimiter = new SlidingWindowRateLimiter({ maxRequests: 60, windowMs: 60_000 });
 const guestJoinLimiter = new SlidingWindowRateLimiter({ maxRequests: 20, windowMs: 60_000 });
@@ -91,6 +92,9 @@ async function findValidGuestInvitation(rawToken) {
   }
   if (meeting.settings?.allowGuestJoining === false) {
     return { errorStatus: 403, errorMessage: "Guest joining is disabled for this meeting" };
+  }
+  if (meeting.isLocked) {
+    return { errorStatus: 403, errorMessage: "Meeting is locked by the host" };
   }
 
   return { invitation, meeting };
@@ -493,6 +497,10 @@ async function updateGuestStatusByHost(req, res, nextStatus, socketEvent, revoke
     const { meeting, errorStatus, errorMessage } = await requireHostOrCoHost(meetingId, req.user._id);
     if (errorStatus) return res.status(errorStatus).json({ message: errorMessage });
 
+    if (nextStatus === "ADMITTED" && meeting.isLocked) {
+      return res.status(403).json({ message: "Unlock the meeting before admitting guests" });
+    }
+
     const guest = await GuestParticipant.findOne({ meetingId, guestId });
     if (!guest) return res.status(404).json({ message: "Guest participant not found" });
 
@@ -506,12 +514,11 @@ async function updateGuestStatusByHost(req, res, nextStatus, socketEvent, revoke
 
     const effectivePermissions = computeEffectiveGuestPermissions(meeting, guest);
     if (revokeToken) {
+      const guestIdentity = buildGuestLiveKitIdentity(guest.guestId);
       if (meeting.livekitRoomName) {
-        await disconnectLiveKitParticipant(
-          meeting.livekitRoomName,
-          buildGuestLiveKitIdentity(guest.guestId),
-        );
+        await disconnectLiveKitParticipant(meeting.livekitRoomName, guestIdentity);
       }
+      await clearActiveScreenShareIfOwned(meeting, guestIdentity);
       disconnectGuestSockets(io, guest.guestId, socketEvent, {
         meetingId: String(meetingId),
         guestId: guest.guestId,

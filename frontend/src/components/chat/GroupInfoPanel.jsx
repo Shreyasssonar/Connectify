@@ -52,11 +52,11 @@ export function GroupInfoPanel() {
   const isOwner = activeConversation?.myRole === "OWNER";
 
   const editName =
-    draftName?.convId === activeConversation?.id
+    draftName && activeConversation?.id && draftName.convId === activeConversation.id
       ? draftName.value
       : activeConversation?.peer?.name || "";
   const editDescription =
-    draftDescription?.convId === activeConversation?.id
+    draftDescription && activeConversation?.id && draftDescription.convId === activeConversation.id
       ? draftDescription.value
       : activeConversation?.description || "";
   const latestInviteUrl =

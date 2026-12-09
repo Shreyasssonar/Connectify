@@ -1,13 +1,13 @@
-export const APP_NAME = "iMessage";
+export const APP_NAME = "Connectify";
 
 export function AppLogo({ className = "", size = 32, alt = APP_NAME }) {
   return (
     <img
-      src="/logo.png"
+      src="/connectify-logo.jpg"
       alt={alt}
       width={size}
       height={size}
-      className={`shrink-0 object-contain select-none ${className}`}
+      className={`shrink-0 rounded-xl object-cover select-none ${className}`}
       draggable={false}
     />
   );

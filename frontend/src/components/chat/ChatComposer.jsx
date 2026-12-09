@@ -157,7 +157,7 @@ export function ChatComposer() {
         <TextArea
           fullWidth
           variant="secondary"
-          placeholder={editingMessage ? "Edit message..." : "iMessage"}
+          placeholder={editingMessage ? "Edit message..." : "Connectify"}
           rows={1}
           value={composerText}
           onChange={handleComposerTextChange}

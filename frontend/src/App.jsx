@@ -9,6 +9,7 @@ import MeetingDetailsPage from "./pages/MeetingDetailsPage";
 import MeetingJoinPage from "./pages/MeetingJoinPage";
 import MeetingGuestJoinPage from "./pages/MeetingGuestJoinPage";
 import MeetingRoomPage from "./pages/MeetingRoomPage";
+import UserSearchPage from "./pages/UserSearchPage";
 import { useAuth } from "@clerk/react";
 import PageLoader from "./components/PageLoader";
 import { useAuthStore } from "./store/useAuthStore";
@@ -75,6 +76,10 @@ function App() {
             element={isSignedIn ? <MeetingJoinPage /> : <Navigate to={"/auth"} replace />}
           />
           <Route path="/guest/join/:token" element={<MeetingGuestJoinPage />} />
+          <Route
+            path="/find-people"
+            element={isSignedIn ? <UserSearchPage /> : <Navigate to={"/auth"} replace />}
+          />
         </Routes>
         <Toaster />
       </WallpaperProvider>

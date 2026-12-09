@@ -1,4 +1,4 @@
-import { UsersIcon } from "lucide-react";
+import { LockIcon, UsersIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { MeetingConnectionStatus } from "./MeetingConnectionStatus";
 
@@ -11,6 +11,7 @@ function formatDuration(seconds) {
 export function MeetingRoomHeader({
   title = "Meeting",
   status = "LIVE",
+  isLocked = false,
   connectionState,
   participantCount = 1,
 }) {
@@ -29,6 +30,11 @@ export function MeetingRoomHeader({
           <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold">
             {status}
           </span>
+          {isLocked ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-400">
+              <LockIcon className="size-3" /> Locked
+            </span>
+          ) : null}
         </div>
       </div>
 

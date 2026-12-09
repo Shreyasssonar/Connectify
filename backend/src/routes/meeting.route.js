@@ -30,6 +30,21 @@ import {
   revokeGuestInvitationLink,
   updateGuestSettings,
 } from "../controllers/guestMeeting.controller.js";
+import {
+  admitAllWaitingGuests,
+  lockMeeting,
+  muteParticipant,
+  startUserScreenShare,
+  stopUserScreenShare,
+  unlockMeeting,
+  updateMeetingSettings,
+} from "../controllers/meetingModeration.controller.js";
+import {
+  deleteUserMeetingChat,
+  editUserMeetingChat,
+  getUserMeetingChat,
+  sendUserMeetingChat,
+} from "../controllers/meetingChat.controller.js";
 import { protectRoute } from "../middleware/auth.middleware.js";
 
 const router = express.Router();
@@ -69,6 +84,20 @@ router.post("/:meetingId/guests/:guestId/admit", admitGuest);
 router.post("/:meetingId/guests/:guestId/deny", denyGuest);
 router.post("/:meetingId/guests/:guestId/remove", removeGuest);
 router.post("/:meetingId/guests/:guestId/block", blockGuest);
+router.post("/:meetingId/guests/admit-all", admitAllWaitingGuests);
 router.patch("/:meetingId/guest-settings", updateGuestSettings);
+
+router.post("/:meetingId/lock", lockMeeting);
+router.post("/:meetingId/unlock", unlockMeeting);
+router.patch("/:meetingId/settings", updateMeetingSettings);
+router.post("/:meetingId/participants/:participantId/mute", muteParticipant);
+
+router.post("/:meetingId/screen-share/start", startUserScreenShare);
+router.post("/:meetingId/screen-share/stop", stopUserScreenShare);
+
+router.get("/:meetingId/chat", getUserMeetingChat);
+router.post("/:meetingId/chat", sendUserMeetingChat);
+router.patch("/:meetingId/chat/:messageId", editUserMeetingChat);
+router.delete("/:meetingId/chat/:messageId", deleteUserMeetingChat);
 
 export default router;

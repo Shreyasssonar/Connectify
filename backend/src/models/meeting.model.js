@@ -68,6 +68,15 @@ const meetingSchema = new mongoose.Schema(
       enum: MEETING_VISIBILITIES,
       default: "INVITE_ONLY",
     },
+    isLocked: {
+      type: Boolean,
+      default: false,
+    },
+    activeScreenShare: {
+      identity: { type: String, default: null },
+      displayName: { type: String, default: "" },
+      startedAt: { type: Date, default: null },
+    },
     settings: {
       allowEarlyJoinMinutes: { type: Number, default: 15, min: 0, max: 120 },
       allowCoHostsToInvite: { type: Boolean, default: true },
@@ -82,6 +91,12 @@ const meetingSchema = new mongoose.Schema(
       allowGuestScreenSharing: { type: Boolean, default: false },
       allowGuestEmail: { type: Boolean, default: true },
       maxGuests: { type: Number, default: 50, min: 1, max: 500 },
+      allowParticipantScreenShare: { type: Boolean, default: true },
+      allowSimultaneousScreenShare: { type: Boolean, default: false },
+      allowParticipantChat: { type: Boolean, default: true },
+      allowParticipantMicrophones: { type: Boolean, default: true },
+      allowParticipantCameras: { type: Boolean, default: true },
+      allowCoHostsToModerate: { type: Boolean, default: true },
     },
     reminderSentAt: {
       type: Date,

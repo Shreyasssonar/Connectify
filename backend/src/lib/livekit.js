@@ -112,7 +112,7 @@ export async function closeLiveKitRoom(
 export async function updateLiveKitParticipantPermissions(
   roomName,
   identity,
-  { canUseMicrophone, canUseCamera, canChat },
+  { canUseMicrophone, canUseCamera, canShareScreen = false, canChat = true },
   { roomServiceFactory = createRoomServiceClient } = {},
 ) {
   if (!roomName || !identity || !hasLiveKitConfig()) return;
@@ -120,6 +120,10 @@ export async function updateLiveKitParticipantPermissions(
   const canPublishSources = [];
   if (canUseMicrophone) canPublishSources.push(TrackSource.MICROPHONE);
   if (canUseCamera) canPublishSources.push(TrackSource.CAMERA);
+  if (canShareScreen) {
+    canPublishSources.push(TrackSource.SCREEN_SHARE);
+    canPublishSources.push(TrackSource.SCREEN_SHARE_AUDIO);
+  }
 
   await client.updateParticipant(roomName, identity, {
     permission: {

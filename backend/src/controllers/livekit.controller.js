@@ -18,7 +18,26 @@ import {
 } from "../lib/livekitToken.js";
 import { io } from "../lib/socket.js";
 import { isValidObjectId } from "./conversation.controller.js";
+import { clearActiveScreenShareIfOwned } from "./meetingModeration.controller.js";
 
+export function computeEffectiveUserPermissions(meeting, participant) {
+  const isModerator = participant?.role === "HOST" || participant?.role === "CO_HOST";
+  if (isModerator) {
+    return {
+      canUseMicrophone: true,
+      canUseCamera: true,
+      canShareScreen: true,
+      canChat: true,
+    };
+  }
+  const settings = meeting?.settings || {};
+  return {
+    canUseMicrophone: settings.allowParticipantMicrophones !== false,
+    canUseCamera: settings.allowParticipantCameras !== false,
+    canShareScreen: settings.allowParticipantScreenShare !== false,
+    canChat: settings.allowParticipantChat !== false,
+  };
+}
 function isMeetingJoinableNow(meeting) {
   if (!meeting) return false;
   if (meeting.status === "LIVE") return true;
@@ -58,14 +77,13 @@ export async function generateUserLiveKitToken(req, res) {
     if (!participant || participant.status === "REMOVED" || participant.status === "DECLINED") {
       return res.status(403).json({ message: "Not authorized to join this meeting" });
     }
+    if (meeting.isLocked && participant.status !== "JOINED" && participant.role === "PARTICIPANT") {
+      return res.status(403).json({ message: "Meeting is locked by the host" });
+    }
 
     const roomName = await ensureMeetingLiveKitRoom(meeting);
     const identity = buildUserLiveKitIdentity(user._id);
-    const permissions = {
-      canUseMicrophone: true,
-      canUseCamera: true,
-      canChat: true,
-    };
+    const permissions = computeEffectiveUserPermissions(meeting, participant);
 
     const token = await createLiveKitParticipantToken({
       roomName,
@@ -101,6 +119,9 @@ export async function generateGuestLiveKitToken(req, res) {
 
     if (guest.status !== "ADMITTED" && guest.status !== "JOINED") {
       return res.status(403).json({ message: "Guest has not been admitted to the meeting" });
+    }
+    if (meeting.isLocked && guest.status !== "JOINED") {
+      return res.status(403).json({ message: "Meeting is locked by the host" });
     }
     if (["ENDED", "CANCELLED", "EXPIRED"].includes(meeting.status)) {
       return res.status(410).json({ message: `Meeting has ${meeting.status.toLowerCase()}` });
@@ -165,6 +186,9 @@ export async function updateParticipantMediaPermissions(req, res) {
       if (req.body?.canUseCamera !== undefined) {
         guest.permissions.canUseCamera = Boolean(req.body.canUseCamera);
       }
+      if (req.body?.canShareScreen !== undefined) {
+        guest.permissions.canShareScreen = Boolean(req.body.canShareScreen);
+      }
       if (req.body?.canChat !== undefined) {
         guest.permissions.canChat = Boolean(req.body.canChat);
       }
@@ -220,12 +244,11 @@ export async function disconnectParticipantFromRoom(req, res) {
       guest.tokenVersion += 1;
       await guest.save();
 
+      const guestIdentity = buildGuestLiveKitIdentity(guest.guestId);
       if (meeting.livekitRoomName) {
-        await disconnectLiveKitParticipant(
-          meeting.livekitRoomName,
-          buildGuestLiveKitIdentity(guest.guestId),
-        );
+        await disconnectLiveKitParticipant(meeting.livekitRoomName, guestIdentity);
       }
+      await clearActiveScreenShareIfOwned(meeting, guestIdentity);
       disconnectGuestSockets(io, guest.guestId, "guest:removed", {
         meetingId: String(meetingId),
         guestId: guest.guestId,
@@ -243,12 +266,11 @@ export async function disconnectParticipantFromRoom(req, res) {
       target.leftAt = new Date();
       await target.save();
 
+      const userIdentity = buildUserLiveKitIdentity(participantId);
       if (meeting.livekitRoomName) {
-        await disconnectLiveKitParticipant(
-          meeting.livekitRoomName,
-          buildUserLiveKitIdentity(participantId),
-        );
+        await disconnectLiveKitParticipant(meeting.livekitRoomName, userIdentity);
       }
+      await clearActiveScreenShareIfOwned(meeting, userIdentity);
       return res.status(200).json({ message: "Participant disconnected from meeting" });
     }
 

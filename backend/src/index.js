@@ -16,6 +16,7 @@ import { meetingReminderJob } from "./lib/meetingReminders.js";
 import clerkWebhook from "./webhooks/clerk.webhook.js";
 import { handleLiveKitWebhook } from "./controllers/livekitWebhook.controller.js";
 import authRoutes from "./routes/auth.route.js";
+import userRoutes from "./routes/user.route.js";
 import messageRoutes from "./routes/message.route.js";
 import conversationRoutes from "./routes/conversation.route.js";
 import groupRoutes from "./routes/group.route.js";
@@ -48,6 +49,7 @@ app.get("/health", (req, res) => {
 });
 
 app.use("/api/auth", authRoutes);
+app.use("/api/users", userRoutes);
 app.use("/api/messages", messageRoutes);
 app.use("/api/conversations", conversationRoutes);
 app.use("/api/groups", groupRoutes);

@@ -40,21 +40,7 @@ export default function MeetingGuestJoinPage() {
     if (!token) return;
     validateInvitation(token);
     resumeOrFetchSession(token);
-    if (inMediaRoom && guestToken && (guest?.status === "ADMITTED" || guest?.status === "JOINED")) {
-    return (
-      <MeetingRoomPage
-        isGuest
-        guestToken={guestToken}
-        guestMeeting={meeting}
-        onGuestLeave={() => {
-          setInMediaRoom(false);
-          leaveMeeting(token);
-        }}
-      />
-    );
-  }
-
-  return () => {
+    return () => {
       disconnectGuestSocket();
     };
   }, [token, validateInvitation, resumeOrFetchSession, disconnectGuestSocket]);

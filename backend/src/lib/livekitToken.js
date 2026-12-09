@@ -11,11 +11,18 @@ export function buildGuestLiveKitIdentity(guestId) {
   return `guest:${String(guestId)}`;
 }
 
-export function buildPublishSources({ canUseMicrophone = true, canUseCamera = true } = {}) {
+export function buildPublishSources({
+  canUseMicrophone = true,
+  canUseCamera = true,
+  canShareScreen = false,
+} = {}) {
   const sources = [];
   if (canUseMicrophone) sources.push(TrackSource.MICROPHONE);
   if (canUseCamera) sources.push(TrackSource.CAMERA);
-  // Screen sharing is intentionally excluded in Phase 8 (deferred to Phase 9).
+  if (canShareScreen) {
+    sources.push(TrackSource.SCREEN_SHARE);
+    sources.push(TrackSource.SCREEN_SHARE_AUDIO);
+  }
   return sources;
 }
 

@@ -9,8 +9,12 @@ import {
   closeLiveKitRoom,
   disconnectLiveKitParticipant,
   ensureMeetingLiveKitRoom,
+  hasLiveKitConfig,
+  updateLiveKitParticipantPermissions,
 } from "../lib/livekit.js";
 import { buildUserLiveKitIdentity } from "../lib/livekitToken.js";
+import { computeEffectiveUserPermissions } from "./livekit.controller.js";
+import { clearActiveScreenShareIfOwned } from "./meetingModeration.controller.js";
 import { SlidingWindowRateLimiter } from "../lib/socketAuth.js";
 import {
   buildMeetingLink,
@@ -438,6 +442,9 @@ export async function validateJoinByCode(req, res) {
     if (participant?.status === "REMOVED") {
       return res.status(403).json({ message: "You were removed from this meeting" });
     }
+    if (meeting.isLocked && participant?.status !== "JOINED" && participant?.role !== "HOST" && participant?.role !== "CO_HOST") {
+      return res.status(403).json({ message: "Meeting is locked by the host", status: "LOCKED" });
+    }
 
     if (meeting.visibility === "PRIVATE" && !participant) {
       return res.status(403).json({ message: "This is a private meeting; invitation required" });
@@ -531,12 +538,11 @@ export async function updateMeeting(req, res) {
     await meeting.save();
 
     const formatted = await formatMeetingDetails(meeting, actor._id);
+    const targetIdentity = buildUserLiveKitIdentity(targetUserId);
     if (meeting.livekitRoomName) {
-      await disconnectLiveKitParticipant(
-        meeting.livekitRoomName,
-        buildUserLiveKitIdentity(targetUserId),
-      );
+      await disconnectLiveKitParticipant(meeting.livekitRoomName, targetIdentity);
     }
+    await clearActiveScreenShareIfOwned(meeting, targetIdentity);
     await emitToMeetingParticipants(meeting._id, "meeting:updated", formatted);
     return res.status(200).json(formatted);
   } catch (error) {
@@ -578,12 +584,11 @@ export async function inviteParticipants(req, res) {
     });
 
     const formatted = await formatMeetingDetails(meeting, actor._id);
+    const targetIdentity = buildUserLiveKitIdentity(targetUserId);
     if (meeting.livekitRoomName) {
-      await disconnectLiveKitParticipant(
-        meeting.livekitRoomName,
-        buildUserLiveKitIdentity(targetUserId),
-      );
+      await disconnectLiveKitParticipant(meeting.livekitRoomName, targetIdentity);
     }
+    await clearActiveScreenShareIfOwned(meeting, targetIdentity);
     await emitToMeetingParticipants(meeting._id, "meeting:updated", formatted);
 
     return res.status(200).json({
@@ -653,6 +658,9 @@ export async function joinMeeting(req, res) {
     let participant = await MeetingParticipant.findOne({ meetingId, userId });
     if (participant?.status === "REMOVED") {
       return res.status(403).json({ message: "You were removed from this meeting" });
+    }
+    if (meeting.isLocked && participant?.status !== "JOINED" && participant?.role !== "HOST" && participant?.role !== "CO_HOST") {
+      return res.status(403).json({ message: "Meeting is locked by the host" });
     }
 
     if (!participant && meeting.visibility === "PRIVATE") {
@@ -772,6 +780,14 @@ export async function updateParticipantRole(req, res) {
     targetParticipant.role = nextRole;
     await targetParticipant.save();
 
+    if (meeting.livekitRoomName && hasLiveKitConfig()) {
+      await updateLiveKitParticipantPermissions(
+        meeting.livekitRoomName,
+        buildUserLiveKitIdentity(targetUserId),
+        computeEffectiveUserPermissions(meeting, targetParticipant),
+      ).catch(() => {});
+    }
+
     meeting.auditLog.push({
       action: "ROLE_CHANGED",
       actorId: actor._id,
@@ -781,12 +797,11 @@ export async function updateParticipantRole(req, res) {
     await meeting.save();
 
     const formatted = await formatMeetingDetails(meeting, actor._id);
+    const targetIdentity = buildUserLiveKitIdentity(targetUserId);
     if (meeting.livekitRoomName) {
-      await disconnectLiveKitParticipant(
-        meeting.livekitRoomName,
-        buildUserLiveKitIdentity(targetUserId),
-      );
+      await disconnectLiveKitParticipant(meeting.livekitRoomName, targetIdentity);
     }
+    await clearActiveScreenShareIfOwned(meeting, targetIdentity);
     await emitToMeetingParticipants(meetingId, "meeting:participant-role-updated", {
       meetingId: String(meetingId),
       userId: String(targetUserId),
@@ -843,12 +858,11 @@ export async function removeParticipant(req, res) {
     await meeting.save();
 
     const formatted = await formatMeetingDetails(meeting, actor._id);
+    const targetIdentity = buildUserLiveKitIdentity(targetUserId);
     if (meeting.livekitRoomName) {
-      await disconnectLiveKitParticipant(
-        meeting.livekitRoomName,
-        buildUserLiveKitIdentity(targetUserId),
-      );
+      await disconnectLiveKitParticipant(meeting.livekitRoomName, targetIdentity);
     }
+    await clearActiveScreenShareIfOwned(meeting, targetIdentity);
     await emitToMeetingParticipants(
       meetingId,
       "meeting:participant-removed",
