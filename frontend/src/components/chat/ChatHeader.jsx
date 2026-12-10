@@ -7,8 +7,6 @@ import {
   PinIcon,
   SearchIcon,
   VideoIcon,
-  Volume2Icon,
-  VolumeXIcon,
   XIcon,
 } from "lucide-react";
 import { AppLogo } from "../AppLogo";
@@ -24,9 +22,7 @@ import { useCallStore } from "../../store/useCallStore";
 import { useSelectedConversation } from "../../hooks/useSelectedConversation";
 
 export function ChatHeader() {
-  const isSoundEnabled = useChatStore((state) => state.isSoundEnabled);
   const setActiveConversationId = useChatStore((state) => state.setActiveConversationId);
-  const setSoundEnabled = useChatStore((state) => state.setSoundEnabled);
   const pinnedMessages = useChatStore((state) => state.pinnedMessages);
   const isPinsPanelOpen = useChatStore((state) => state.isPinsPanelOpen);
   const togglePinsPanel = useChatStore((state) => state.togglePinsPanel);
@@ -203,21 +199,6 @@ export function ChatHeader() {
         </div>
 
         <ThemeToggle />
-
-        <Button
-          variant="ghost"
-          size="sm"
-          isIconOnly
-          className="shrink-0"
-          aria-pressed={isSoundEnabled}
-          onPress={() => setSoundEnabled(!isSoundEnabled)}
-        >
-          {isSoundEnabled ? (
-            <Volume2Icon className="size-5.5" strokeWidth={2} aria-hidden />
-          ) : (
-            <VolumeXIcon className="size-5.5" strokeWidth={2} aria-hidden />
-          )}
-        </Button>
 
         {activeConversation ? (
           <Button

@@ -38,7 +38,7 @@ export function GuestInvitationSettings({ meeting, onUpdated }) {
       const res = await axiosInstance.post(`/meetings/${meeting._id}/guest-invitations`, {
         expiresInHours: 168,
       });
-      const url = `${window.location.origin}/guest/join/${res.data.token}`;
+      const url = res.data.shareUrl || `${window.location.origin}/guest/join/${res.data.token}`;
       setLatestUrl(url);
       navigator.clipboard?.writeText(url);
       toast.success("Guest invitation link copied");

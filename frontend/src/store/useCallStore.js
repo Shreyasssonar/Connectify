@@ -2,6 +2,7 @@ import { create } from "zustand";
 import toast from "react-hot-toast";
 import { axiosInstance } from "../lib/axios.js";
 import { createWebRTCManager, fetchIceServers } from "../lib/webrtc.js";
+import { callSound } from "../lib/callSound.js";
 import { useAuthStore } from "./useAuthStore.js";
 
 let webrtcManager = null;
@@ -49,6 +50,7 @@ export const useCallStore = create((set, get) => ({
   },
 
   resetCallResources: () => {
+    callSound.stopIncomingCallRing();
     stopDurationTimer();
     if (webrtcManager) {
       webrtcManager.cleanup();
@@ -276,6 +278,7 @@ export const useCallStore = create((set, get) => ({
 
     socket.on("call:incoming", (payload) => {
       if (get().callState !== "IDLE") return;
+      callSound.startIncomingCallRing();
       set({
         callState: "INCOMING",
         activeCall: {
@@ -301,6 +304,7 @@ export const useCallStore = create((set, get) => ({
       const activeCall = get().activeCall;
       if (!activeCall || activeCall.callId !== payload.callId) return;
 
+      callSound.stopIncomingCallRing();
       set({ callState: "CONNECTED" });
       startTimer();
 

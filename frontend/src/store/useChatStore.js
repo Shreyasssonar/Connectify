@@ -1,5 +1,4 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
 
 import { axiosInstance } from "../lib/axios.js";
 import { useAuthStore } from "./useAuthStore.js";
@@ -7,9 +6,7 @@ import toast from "react-hot-toast";
 
 let lastTypingEmitAt = 0;
 
-export const useChatStore = create(
-  persist(
-    (set, get) => ({
+export const useChatStore = create((set, get) => ({
       users: [],
       conversations: [],
       messages: [],
@@ -21,7 +18,6 @@ export const useChatStore = create(
       searchQuery: "",
       sidebarTab: "chats",
       composerText: "",
-      isSoundEnabled: true,
       isSendingMedia: false,
 
       // Phase 3 state
@@ -578,7 +574,6 @@ export const useChatStore = create(
       setSearchQuery: (searchQuery) => set({ searchQuery }),
       setSidebarTab: (sidebarTab) => set({ sidebarTab }),
       setComposerText: (composerText) => set({ composerText }),
-      setSoundEnabled: (isSoundEnabled) => set({ isSoundEnabled }),
 
       // Phase 4 group management actions
       createGroup: async (formData) => {
@@ -950,10 +945,4 @@ export const useChatStore = create(
           set({ isSendingMedia: false });
         }
       },
-    }),
-    {
-      name: "connectify-storage",
-      partialize: (state) => ({ isSoundEnabled: state.isSoundEnabled }),
-    },
-  ),
-);
+    }));

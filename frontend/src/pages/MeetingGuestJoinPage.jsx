@@ -47,14 +47,30 @@ export default function MeetingGuestJoinPage() {
 
   if (!isLoaded || isLoading) return <PageLoader />;
 
-  const handleSignInOption = () => {
+  const getAuthRedirectUrl = () => {
     const meetingCode = invitationPreview?.meeting?.meetingCode;
-    const targetUrl = meetingCode ? `/meetings/join/${meetingCode}` : "/";
+    return meetingCode ? `/meetings/join/${meetingCode}` : "/";
+  };
+
+  const handleLoginOption = () => {
+    const targetUrl = getAuthRedirectUrl();
     if (isSignedIn) {
       navigate(targetUrl);
       return;
     }
     clerk.openSignIn({
+      fallbackRedirectUrl: targetUrl,
+      forceRedirectUrl: targetUrl,
+    });
+  };
+
+  const handleRegisterOption = () => {
+    const targetUrl = getAuthRedirectUrl();
+    if (isSignedIn) {
+      navigate(targetUrl);
+      return;
+    }
+    clerk.openSignUp({
       fallbackRedirectUrl: targetUrl,
       forceRedirectUrl: targetUrl,
     });
@@ -119,17 +135,22 @@ export default function MeetingGuestJoinPage() {
 
             {mode === "choice" ? (
               <div className="space-y-2.5 pt-2">
-                <Button variant="primary" fullWidth onPress={() => setMode("guest-form")}>
-                  Continue as Guest
+                <p className="pb-1 text-sm text-muted">
+                  Welcome! How would you like to join?
+                </p>
+                <Button variant="secondary" fullWidth onPress={handleLoginOption}>
+                  Continue with Login
                 </Button>
-                <Button variant="secondary" fullWidth onPress={handleSignInOption}>
-                  {isSignedIn ? "Join with Connectify Account" : "Sign in to Connectify"}
+                <Button variant="secondary" fullWidth onPress={handleRegisterOption}>
+                  Create an Account
+                </Button>
+                <Button variant="primary" fullWidth onPress={() => setMode("guest-form")}>
+                  Join as Guest
                 </Button>
               </div>
             ) : (
               <div className="space-y-3 pt-2">
                 <GuestEntryForm
-                  allowGuestEmail={invitationPreview.meeting.allowGuestEmail}
                   isJoining={isJoining}
                   onSubmit={(form) => joinAsGuest(token, form)}
                 />

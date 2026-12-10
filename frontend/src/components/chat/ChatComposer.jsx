@@ -1,13 +1,11 @@
 import { Button, TextArea } from "@heroui/react";
 import { ImageIcon, LoaderIcon, PencilIcon, ReplyIcon, SendHorizontalIcon, XIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
-import useKeyboardSound from "../../hooks/useKeyboardSound";
 import { useChatStore } from "../../store/useChatStore";
 import { useSelectedConversation } from "../../hooks/useSelectedConversation";
 
 export function ChatComposer() {
   const composerText = useChatStore((state) => state.composerText);
-  const isSoundEnabled = useChatStore((state) => state.isSoundEnabled);
   const sendMediaMessage = useChatStore((state) => state.sendMediaMessage);
   const isSendingMedia = useChatStore((state) => state.isSendingMedia);
   const sendTextMessage = useChatStore((state) => state.sendTextMessage);
@@ -21,7 +19,6 @@ export function ChatComposer() {
 
   const { activeConversation, activeConversationId } = useSelectedConversation();
   const canSendMessages = activeConversation?.canSendMessages !== false;
-  const { playRandomKeyStrokeSound } = useKeyboardSound();
   const mediaInputRef = useRef(null);
   const typingTimeoutRef = useRef(null);
 
@@ -31,20 +28,14 @@ export function ChatComposer() {
     };
   }, []);
 
-  const playSoundIfEnabled = () => {
-    if (isSoundEnabled) playRandomKeyStrokeSound();
-  };
-
   const handleSend = async () => {
     clearTimeout(typingTimeoutRef.current);
-    const didSendMessage = await sendTextMessage(activeConversationId);
-    if (didSendMessage) playSoundIfEnabled();
+    await sendTextMessage(activeConversationId);
   };
 
   const handleComposerTextChange = (event) => {
     const value = event.target.value;
     setComposerText(value);
-    playSoundIfEnabled();
 
     if (!activeConversationId || editingMessage) return;
 
@@ -65,12 +56,10 @@ export function ChatComposer() {
     event.target.value = "";
     if (!file) return;
 
-    const didSendMessage = await sendMediaMessage({
+    await sendMediaMessage({
       conversationId: activeConversationId,
       file,
     });
-
-    if (didSendMessage) playSoundIfEnabled();
   };
 
   return (

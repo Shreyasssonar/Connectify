@@ -1,5 +1,7 @@
 import { Avatar, Button } from "@heroui/react";
 import { PhoneIcon, PhoneOffIcon, VideoIcon } from "lucide-react";
+import { useEffect } from "react";
+import { callSound } from "../../lib/callSound";
 import { useCallStore } from "../../store/useCallStore";
 import { getInitials } from "../../hooks/useSelectedConversation";
 
@@ -8,6 +10,16 @@ export function IncomingCallModal() {
   const activeCall = useCallStore((state) => state.activeCall);
   const acceptIncomingCall = useCallStore((state) => state.acceptIncomingCall);
   const rejectIncomingCall = useCallStore((state) => state.rejectIncomingCall);
+
+  useEffect(() => {
+    if (callState !== "INCOMING" || !activeCall) {
+      callSound.stopIncomingCallRing();
+      return;
+    }
+    return () => {
+      callSound.stopIncomingCallRing();
+    };
+  }, [callState, activeCall]);
 
   if (callState !== "INCOMING" || !activeCall) return null;
 

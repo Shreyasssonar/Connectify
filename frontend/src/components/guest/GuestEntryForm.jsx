@@ -1,65 +1,60 @@
 import { Button } from "@heroui/react";
 import { useState } from "react";
 
-export function GuestEntryForm({ allowGuestEmail = true, isJoining = false, onSubmit }) {
+const MAX_DISPLAY_NAME_LENGTH = 80;
+
+export function GuestEntryForm({ isJoining = false, onSubmit }) {
   const [displayName, setDisplayName] = useState("");
-  const [email, setEmail] = useState("");
-  const [consent, setConsent] = useState(true);
+  const [validationError, setValidationError] = useState("");
+
+  const handleChange = (e) => {
+    const nextValue = e.target.value;
+    setDisplayName(nextValue);
+    if (validationError && nextValue.trim()) {
+      setValidationError("");
+    }
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!displayName.trim() || !consent) return;
-    onSubmit?.({
-      displayName: displayName.trim(),
-      email: allowGuestEmail ? email.trim() : "",
-    });
+    const trimmed = displayName.trim();
+    if (!trimmed) {
+      setValidationError("Please enter your display name.");
+      return;
+    }
+    if (trimmed.length > MAX_DISPLAY_NAME_LENGTH) {
+      setValidationError(`Display name must be ${MAX_DISPLAY_NAME_LENGTH} characters or less.`);
+      return;
+    }
+    setValidationError("");
+    onSubmit?.({ displayName: trimmed });
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-3 text-left">
+    <form onSubmit={handleSubmit} noValidate className="space-y-3 text-left">
       <div>
-        <label className="mb-1 block text-xs font-medium">Display Name *</label>
+        <label htmlFor="guest-display-name" className="mb-1.5 block text-xs font-medium">
+          Your display name
+        </label>
         <input
+          id="guest-display-name"
           type="text"
-          required
-          maxLength={80}
+          maxLength={MAX_DISPLAY_NAME_LENGTH}
           placeholder="Enter your name"
           value={displayName}
-          onChange={(e) => setDisplayName(e.target.value)}
-          className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none focus:border-accent"
+          onChange={handleChange}
+          aria-invalid={Boolean(validationError)}
+          className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm outline-none focus:border-accent"
         />
+        {validationError ? (
+          <p className="mt-1.5 text-xs text-danger" role="alert">
+            {validationError}
+          </p>
+        ) : null}
       </div>
 
-      {allowGuestEmail ? (
-        <div>
-          <label className="mb-1 block text-xs font-medium">Email (optional)</label>
-          <input
-            type="email"
-            placeholder="you@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none focus:border-accent"
-          />
-        </div>
-      ) : null}
-
-      <label className="flex items-start gap-2 text-xs text-muted">
-        <input
-          type="checkbox"
-          checked={consent}
-          onChange={(e) => setConsent(e.target.checked)}
-          className="mt-0.5"
-        />
-        <span>I agree to participate respectfully under the host&apos;s meeting guidelines.</span>
-      </label>
-
-      <Button
-        type="submit"
-        variant="primary"
-        fullWidth
-        isDisabled={!displayName.trim() || !consent || isJoining}
-      >
-        {isJoining ? "Joining..." : "Continue as Guest"}
+      <Button type="submit" variant="primary" fullWidth isDisabled={isJoining}>
+        {isJoining ? "Joining..." : "Continue to Meeting"}
       </Button>
     </form>
   );
