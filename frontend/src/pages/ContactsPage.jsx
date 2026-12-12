@@ -1,11 +1,13 @@
 import { Avatar, Button } from "@heroui/react";
-import { CompassIcon, MessageSquareIcon, SearchIcon, UsersIcon } from "lucide-react";
+import { CompassIcon, MessageSquareIcon, PhoneIcon, SearchIcon, UsersIcon, VideoIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { AppShell } from "../components/layout/AppShell";
+import { CardGridSkeleton, EmptyState } from "../components/ui/StateViews";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { deriveContactsFromConversations, getInitials } from "../hooks/useSelectedConversation";
 import { useAuthStore } from "../store/useAuthStore";
+import { useCallStore } from "../store/useCallStore";
 import { useChatStore } from "../store/useChatStore";
 
 export default function ContactsPage() {
@@ -16,6 +18,8 @@ export default function ContactsPage() {
   const isConversationsLoading = useChatStore((state) => state.isConversationsLoading);
   const getConversations = useChatStore((state) => state.getConversations);
   const openDirectConversation = useChatStore((state) => state.openDirectConversation);
+  const initiateCall = useCallStore((state) => state.initiateCall);
+  const callState = useCallStore((state) => state.callState);
 
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all"); // all | online
@@ -52,6 +56,22 @@ export default function ContactsPage() {
       if (conv?._id) navigate("/");
     } finally {
       setOpeningId(null);
+    }
+  };
+
+  const handleCall = async (user, callType) => {
+    const conv = await openDirectConversation(user._id);
+    if (conv?._id) {
+      navigate("/");
+      initiateCall({
+        conversationId: conv._id,
+        callType,
+        peer: {
+          name: user.fullName,
+          avatarUrl: user.profilePic,
+          initials: getInitials(user.fullName),
+        },
+      });
     }
   };
 
@@ -108,49 +128,41 @@ export default function ContactsPage() {
         </div>
 
         {isConversationsLoading && contacts.length === 0 ? (
-          <div className="ca-glass-card py-12 text-center text-sm text-[var(--text-secondary)]">
-            Loading contacts...
-          </div>
+          <CardGridSkeleton count={6} cols="sm:grid-cols-2 lg:grid-cols-3" />
         ) : contacts.length === 0 ? (
-          <div className="ca-glass-card flex flex-col items-center gap-3 px-6 py-14 text-center">
-            <div className="flex size-12 items-center justify-center rounded-2xl bg-[var(--bg-canvas)] text-[var(--text-muted)]">
-              <UsersIcon className="size-6" />
-            </div>
-            <div className="space-y-1">
-              <p className="text-base font-semibold text-[var(--text-primary)]">No contacts yet</p>
-              <p className="text-xs text-[var(--text-secondary)]">
-                Discover people on Connectify to start connecting.
-              </p>
-            </div>
-            <Link
-              to="/find-people"
-              className="ca-btn-gradient mt-1 inline-flex items-center gap-1.5 rounded-[8px] px-4 py-2 text-xs font-semibold text-white"
-            >
-              <CompassIcon className="size-3.5" />
-              Discover People
-            </Link>
-          </div>
+          <EmptyState
+            icon={UsersIcon}
+            title="No contacts yet"
+            description="Discover people on Connectify to start connecting."
+            action={
+              <Link
+                to="/find-people"
+                className="ca-btn-gradient inline-flex items-center gap-1.5 rounded-[8px] px-4 py-2 text-xs font-semibold text-white"
+              >
+                <CompassIcon className="size-3.5" />
+                Discover People
+              </Link>
+            }
+          />
         ) : filtered.length === 0 ? (
-          <div className="ca-glass-card flex flex-col items-center gap-2 py-12 text-center">
-            <UsersIcon className="size-10 text-[var(--text-muted)]" />
-            <p className="text-sm font-semibold text-[var(--text-primary)]">No contacts found</p>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Try a different filter or discover new people on Connectify.
-            </p>
-          </div>
+          <EmptyState
+            icon={UsersIcon}
+            title="No contacts found"
+            description="Try a different filter or discover new people on Connectify."
+          />
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {filtered.map((user) => {
               const isOnline = onlineUsers.includes(String(user._id));
               return (
                 <div
                   key={user._id}
-                  className="ca-glass-card flex flex-col justify-between gap-4 p-4 transition-transform duration-150 hover:-translate-y-0.5"
+                  className="ca-glass-card flex items-center justify-between gap-3 p-3.5 transition-colors duration-150 hover:bg-[var(--bg-surface-hover)]/40 sm:flex-col sm:items-stretch sm:justify-between sm:p-4"
                 >
-                  <div className="flex items-center gap-3">
-                    <Avatar className="size-12 shrink-0 ring-1 ring-[var(--border-subtle)]">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Avatar className="size-11 shrink-0 ring-1 ring-[var(--border-subtle)]">
                       <Avatar.Image alt={user.fullName} src={user.profilePic} />
-                      <Avatar.Fallback className="bg-[var(--accent-primary)]/20 text-sm font-semibold">
+                      <Avatar.Fallback className="bg-[var(--accent-primary)]/20 text-xs font-semibold">
                         {getInitials(user.fullName)}
                       </Avatar.Fallback>
                     </Avatar>
@@ -161,23 +173,50 @@ export default function ContactsPage() {
                       <p className="truncate text-xs text-[var(--text-muted)]">
                         {user.username ? `@${user.username}` : user.email}
                       </p>
-                      <div className="mt-1.5">
+                      <div className="mt-1">
                         <StatusBadge variant={isOnline ? "online" : "offline"} />
                       </div>
                     </div>
                   </div>
 
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    fullWidth
-                    isDisabled={openingId === user._id}
-                    className="ca-btn-gradient rounded-[8px] text-xs font-semibold"
-                    onPress={() => handleMessage(user._id)}
-                  >
-                    <MessageSquareIcon className="size-3.5" />
-                    {openingId === user._id ? "Opening..." : "Message"}
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-1.5 sm:pt-1">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      isDisabled={openingId === user._id}
+                      className="ca-btn-gradient h-8 flex-1 rounded-[8px] px-3 text-xs font-semibold"
+                      onPress={() => handleMessage(user._id)}
+                    >
+                      <MessageSquareIcon className="size-3.5" />
+                      <span className="hidden sm:inline">
+                        {openingId === user._id ? "Opening..." : "Message"}
+                      </span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      isIconOnly
+                      isDisabled={callState !== "IDLE"}
+                      aria-label={`Voice call ${user.fullName}`}
+                      title="Voice call"
+                      onPress={() => handleCall(user, "AUDIO")}
+                      className="size-8 rounded-[8px] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                    >
+                      <PhoneIcon className="size-3.5" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      isIconOnly
+                      isDisabled={callState !== "IDLE"}
+                      aria-label={`Video call ${user.fullName}`}
+                      title="Video call"
+                      onPress={() => handleCall(user, "VIDEO")}
+                      className="size-8 rounded-[8px] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                    >
+                      <VideoIcon className="size-3.5" />
+                    </Button>
+                  </div>
                 </div>
               );
             })}

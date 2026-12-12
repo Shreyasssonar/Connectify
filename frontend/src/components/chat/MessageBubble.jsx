@@ -1,15 +1,19 @@
 import { useState } from "react";
 import {
+  AlertCircleIcon,
   BookmarkIcon,
   CheckCheckIcon,
   CheckIcon,
+  ClockIcon,
   CopyIcon,
   DownloadIcon,
   FileTextIcon,
   ForwardIcon,
+  ImageOffIcon,
   PencilIcon,
   PinIcon,
   ReplyIcon,
+  RotateCcwIcon,
   SmilePlusIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -17,6 +21,8 @@ import toast from "react-hot-toast";
 import { canDeleteMessageForEveryone } from "../../lib/utils";
 import { formatFileSize, getFileExtension } from "../../lib/documentUpload";
 import { withTransform } from "../../lib/imagekit";
+import { ConfirmationDialog } from "../ui/ConfirmationDialog";
+import { ImageLightbox } from "../ui/ImageLightbox";
 import { MessageAudio } from "./MessageAudio";
 import { MessageVideo } from "./MessageVideo";
 import { useChatStore } from "../../store/useChatStore";
@@ -42,6 +48,12 @@ function groupReactions(reactions, currentUserId) {
 }
 
 function MessageStatusIcon({ status }) {
+  if (status === "PENDING") {
+    return <ClockIcon className="size-3.5 opacity-80" aria-label="Sending" />;
+  }
+  if (status === "FAILED") {
+    return <AlertCircleIcon className="size-3.5 text-red-200" aria-label="Failed to send" />;
+  }
   if (status === "READ") {
     return <CheckCheckIcon className="size-3.5 text-cyan-200" aria-label="Read" />;
   }
@@ -57,6 +69,9 @@ export function MessageBubble({ message, isHighlighted = false }) {
   const [canDeleteEveryone, setCanDeleteEveryone] = useState(false);
   const [confirmDeleteEveryone, setConfirmDeleteEveryone] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [lightboxSrc, setLightboxSrc] = useState("");
+  const [imageLoaded, setImageLoaded] = useState(false);
+  const [imageError, setImageError] = useState(false);
 
   const authUser = useAuthStore((state) => state.authUser);
   const setReplyingTo = useChatStore((state) => state.setReplyingTo);
@@ -64,6 +79,8 @@ export function MessageBubble({ message, isHighlighted = false }) {
   const setForwardingMessage = useChatStore((state) => state.setForwardingMessage);
   const reactToMessage = useChatStore((state) => state.reactToMessage);
   const deleteMessage = useChatStore((state) => state.deleteMessage);
+  const retryMessage = useChatStore((state) => state.retryMessage);
+  const discardFailedMessage = useChatStore((state) => state.discardFailedMessage);
   const pinMessage = useChatStore((state) => state.pinMessage);
   const unpinMessage = useChatStore((state) => state.unpinMessage);
   const jumpToMessage = useChatStore((state) => state.jumpToMessage);
@@ -159,11 +176,36 @@ export function MessageBubble({ message, isHighlighted = false }) {
           ) : (
             <>
               {hasImage ? (
-                <img
-                  src={withTransform(message.imageUrl, IMAGE_TRANSFORM)}
-                  alt=""
-                  className="mb-1.5 max-h-44 max-w-full rounded-xl object-cover sm:max-h-56"
-                />
+                imageError ? (
+                  <div className="mb-1.5 flex items-center gap-2 rounded-xl border border-white/15 bg-black/20 px-3 py-2 text-xs text-white/80">
+                    <ImageOffIcon className="size-4 shrink-0" />
+                    <span>Image unavailable</span>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setLightboxSrc(message.imageUrl)}
+                    aria-label="View full image"
+                    className="mb-1.5 block overflow-hidden rounded-xl focus-visible:outline-none"
+                  >
+                    {!imageLoaded ? (
+                      <div className="h-36 w-52 animate-pulse rounded-xl bg-black/20" aria-hidden />
+                    ) : null}
+                    <img
+                      src={withTransform(message.imageUrl, IMAGE_TRANSFORM)}
+                      alt="Shared attachment"
+                      loading="lazy"
+                      onLoad={() => setImageLoaded(true)}
+                      onError={() => {
+                        setImageLoaded(true);
+                        setImageError(true);
+                      }}
+                      className={`max-h-56 max-w-full rounded-xl object-cover transition-opacity ${
+                        imageLoaded ? "opacity-100" : "hidden opacity-0"
+                      }`}
+                    />
+                  </button>
+                )
               ) : null}
               {hasVideo ? <MessageVideo src={message.videoUrl} /> : null}
               {hasAudio ? (
@@ -226,7 +268,7 @@ export function MessageBubble({ message, isHighlighted = false }) {
           </div>
         </div>
 
-        {!isDeleted ? (
+        {!isDeleted && message.status !== "PENDING" && message.status !== "FAILED" ? (
           <div className="relative flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
             <button
               type="button"
@@ -413,53 +455,49 @@ export function MessageBubble({ message, isHighlighted = false }) {
           ))}
         </div>
       ) : null}
-      {confirmDeleteEveryone ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={`delete-msg-title-${message.id}`}
-        >
-          <div className="w-full max-w-sm rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-5 shadow-2xl">
-            <h3
-              id={`delete-msg-title-${message.id}`}
-              className="text-base font-semibold text-[var(--text-primary)]"
-            >
-              Delete this message for everyone?
-            </h3>
-            <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-              This message will be replaced with a deleted-message notice for all participants.
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={isDeleting}
-                onClick={() => setConfirmDeleteEveryone(false)}
-                className="rounded-[8px] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isDeleting}
-                onClick={async () => {
-                  if (isDeleting) return;
-                  setIsDeleting(true);
-                  try {
-                    const ok = await deleteMessage(message.conversationId, message.id, "everyone");
-                    if (ok) setConfirmDeleteEveryone(false);
-                  } finally {
-                    setIsDeleting(false);
-                  }
-                }}
-                className="rounded-[8px] bg-[var(--status-live)] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
-              >
-                {isDeleting ? "Deleting..." : "Delete for everyone"}
-              </button>
-            </div>
-          </div>
+      {message.status === "FAILED" ? (
+        <div className="mt-1 flex items-center gap-2 px-1 text-[11px] text-[var(--status-live)]">
+          <span>{message.error || "Failed to send"}</span>
+          <button
+            type="button"
+            onClick={() => retryMessage(message.clientTempId || message.id)}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+          >
+            <RotateCcwIcon className="size-3" />
+            Retry
+          </button>
+          <button
+            type="button"
+            onClick={() => discardFailedMessage(message.clientTempId || message.id)}
+            className="rounded px-1.5 py-0.5 font-medium text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--status-live)]"
+          >
+            Delete
+          </button>
         </div>
       ) : null}
+
+      <ConfirmationDialog
+        isOpen={confirmDeleteEveryone}
+        title="Delete this message for everyone?"
+        description="This message will be replaced with a deleted-message notice for all participants."
+        confirmLabel={isDeleting ? "Deleting..." : "Delete for everyone"}
+        cancelLabel="Cancel"
+        variant="danger"
+        isLoading={isDeleting}
+        onCancel={() => setConfirmDeleteEveryone(false)}
+        onConfirm={async () => {
+          if (isDeleting) return;
+          setIsDeleting(true);
+          try {
+            const ok = await deleteMessage(message.conversationId, message.id, "everyone");
+            if (ok) setConfirmDeleteEveryone(false);
+          } finally {
+            setIsDeleting(false);
+          }
+        }}
+      />
+
+      <ImageLightbox src={lightboxSrc} onClose={() => setLightboxSrc("")} />
     </div>
   );
 }

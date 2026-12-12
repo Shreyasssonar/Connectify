@@ -16,6 +16,7 @@ import {
   validateDocumentFile,
 } from "../src/lib/documentUpload.js";
 import { canDeleteMessageForEveryone } from "../src/lib/utils.js";
+import { reconcileSentMessage } from "../src/store/useChatStore.js";
 import { dedupeMeetingsById, upsertMeetingInList } from "../src/store/useMeetingStore.js";
 
 test("Audio recorder: selects first supported MIME type without hardcoding", () => {
@@ -141,4 +142,50 @@ test("Contacts, Sidebar, Chat List, Confirmations, and Contextual Workspace defa
   assert.match(chatHeader, /Delete this conversation\?/);
   assert.match(messageBubble, /Delete for me/);
   assert.match(messageBubble, /Delete this message for everyone\?/);
+  assert.match(messageBubble, /ClockIcon/);
+  assert.match(messageBubble, /retryMessage/);
+  assert.match(messageBubble, /ImageLightbox/);
+
+  const callsPage = fs.readFileSync(path.join(srcRoot, "pages/CallsPage.jsx"), "utf8");
+  assert.match(callsPage, /deriveContactsFromConversations/);
+  assert.doesNotMatch(callsPage, /getUsers\(/);
+
+  const settingsPage = fs.readFileSync(path.join(srcRoot, "pages/SettingsPage.jsx"), "utf8");
+  assert.match(settingsPage, /Back to Settings/);
+  assert.match(settingsPage, /Theme updated to/);
+
+  const authPage = fs.readFileSync(path.join(srcRoot, "pages/AuthPage.jsx"), "utf8");
+  assert.match(authPage, /order-1/);
+});
+
+test("Optimistic message reconciliation prevents duplicates across REST and Socket.IO races", () => {
+  const pending = {
+    _id: "temp-123",
+    clientTempId: "temp-123",
+    text: "Hello world",
+    status: "PENDING",
+  };
+  const canonical = {
+    _id: "srv-999",
+    clientTempId: "temp-123",
+    text: "Hello world",
+    status: "SENT",
+  };
+
+  // Case 1: REST ack arrives first, then Socket.IO event arrives
+  const afterRest = reconcileSentMessage([pending], canonical, "temp-123");
+  assert.equal(afterRest.length, 1);
+  assert.equal(afterRest[0]._id, "srv-999");
+  assert.equal(afterRest[0].status, "SENT");
+
+  const afterSocket = reconcileSentMessage(afterRest, canonical, "temp-123");
+  assert.equal(afterSocket.length, 1);
+  assert.equal(afterSocket[0]._id, "srv-999");
+
+  // Case 2: Socket.IO event arrives before REST ack
+  const socketFirst = reconcileSentMessage([pending], canonical, "temp-123");
+  assert.equal(socketFirst.length, 1);
+  assert.equal(socketFirst[0]._id, "srv-999");
+  const restSecond = reconcileSentMessage(socketFirst, canonical, "temp-123");
+  assert.equal(restSecond.length, 1);
 });

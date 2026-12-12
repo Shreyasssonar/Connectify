@@ -1,6 +1,7 @@
 import { useClerk } from "@clerk/react";
 import { Button } from "@heroui/react";
 import {
+  ArrowLeftIcon,
   BellIcon,
   CheckIcon,
   GlobeIcon,
@@ -11,6 +12,7 @@ import {
   UserIcon,
 } from "lucide-react";
 import { useState } from "react";
+import toast from "react-hot-toast";
 import { AppShell } from "../components/layout/AppShell";
 import { ThemePresetPicker } from "../components/ThemePresetPicker";
 import { WallpaperPicker } from "../components/WallpaperPicker";
@@ -30,9 +32,20 @@ const SECTIONS = [
 
 export default function SettingsPage() {
   const [section, setSection] = useState("appearance");
+  const [mobileSectionOpen, setMobileSectionOpen] = useState(false);
   const { appTheme, setAppTheme } = useTheme();
   const authUser = useAuthStore((state) => state.authUser);
   const clerk = useClerk();
+
+  const handleSelectSection = (id) => {
+    setSection(id);
+    setMobileSectionOpen(true);
+  };
+
+  const handleThemeChange = (themeId, themeName) => {
+    setAppTheme(themeId);
+    toast.success(`Theme updated to ${themeName}`);
+  };
 
   return (
     <AppShell
@@ -40,20 +53,24 @@ export default function SettingsPage() {
       description="Customize your Connectify theme, account, privacy, and notifications."
     >
       <div className="grid grid-cols-1 gap-6 md:grid-cols-4">
-        {/* Settings Navigation */}
-        <aside className="ca-glass-card h-fit space-y-1 p-2.5">
+        {/* Settings Navigation: category list on mobile, sidebar on md+ */}
+        <aside
+          className={`ca-glass-card h-fit space-y-1 p-2.5 ${
+            mobileSectionOpen ? "hidden md:block" : "block"
+          }`}
+        >
           {SECTIONS.map(({ id, label, icon: Icon }) => {
             const active = section === id;
             return (
               <button
                 key={id}
                 type="button"
-                onClick={() => setSection(id)}
+                onClick={() => handleSelectSection(id)}
                 className={[
-                  "flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition-all",
+                  "flex w-full items-center gap-2.5 rounded-[8px] px-3 py-2.5 text-left text-xs font-semibold transition-colors duration-150",
                   active
-                    ? "ca-btn-gradient text-white"
-                    : "text-[var(--ca-text-secondary)] hover:bg-[var(--ca-glass-hover)] hover:text-[var(--ca-text-primary)]",
+                    ? "bg-[var(--accent-primary)] text-white"
+                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]",
                 ].join(" ")}
               >
                 <Icon className="size-4 shrink-0" />
@@ -64,13 +81,25 @@ export default function SettingsPage() {
         </aside>
 
         {/* Settings Content */}
-        <section className="ca-glass-card p-6 md:col-span-3">
+        <section
+          className={`ca-glass-card p-5 sm:p-6 md:col-span-3 ${
+            mobileSectionOpen ? "block" : "hidden md:block"
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => setMobileSectionOpen(false)}
+            className="mb-4 inline-flex items-center gap-1.5 rounded-[8px] px-2 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] md:hidden"
+          >
+            <ArrowLeftIcon className="size-3.5" />
+            Back to Settings
+          </button>
           {section === "appearance" ? (
             <div className="space-y-6">
               <div>
                 <h2 className="text-lg font-bold">Appearance</h2>
-                <p className="mt-1 text-xs text-[var(--ca-text-secondary)]">
-                  Choose your Connectify theme. Changes apply across the entire workspace.
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  Choose your Connectify theme. Changes are saved and applied immediately.
                 </p>
               </div>
 
@@ -81,7 +110,7 @@ export default function SettingsPage() {
                     <button
                       key={t.id}
                       type="button"
-                      onClick={() => setAppTheme(t.id)}
+                      onClick={() => handleThemeChange(t.id, t.name)}
                       aria-pressed={selected}
                       className={[
                         "group relative flex flex-col overflow-hidden rounded-2xl border p-3 text-left transition-all",

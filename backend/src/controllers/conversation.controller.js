@@ -304,13 +304,21 @@ export async function sendConversationMessage(req, res) {
       data: { isArchived: false },
     });
 
+    const clientTempId =
+      typeof req.headers["x-client-temp-id"] === "string"
+        ? req.headers["x-client-temp-id"].trim().slice(0, 80)
+        : "";
+    const emittedMessage = clientTempId
+      ? { ...populatedMessage, clientTempId }
+      : populatedMessage;
+
     const memberRooms = activeMemberIds.map((id) => getUserRoom(id));
     const senderSocketId =
       typeof req.headers["x-socket-id"] === "string" ? req.headers["x-socket-id"].trim() : "";
 
     if (memberRooms.length > 0) {
       const emitter = senderSocketId ? io.to(memberRooms).except(senderSocketId) : io.to(memberRooms);
-      emitter.emit("newMessage", populatedMessage);
+      emitter.emit("newMessage", emittedMessage);
     }
 
     const otherRooms = activeMemberIds
@@ -324,7 +332,7 @@ export async function sendConversationMessage(req, res) {
       });
     }
 
-    return res.status(201).json(populatedMessage);
+    return res.status(201).json(emittedMessage);
   } catch (error) {
     console.error("Error in sendConversationMessage:", error.message);
     return res.status(500).json({ message: "Internal server error" });

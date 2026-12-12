@@ -21,6 +21,7 @@ import { useCallStore } from "../../store/useCallStore";
 import { useMeetingStore } from "../../store/useMeetingStore";
 import { useConversationPrefsStore } from "../../store/useConversationPrefsStore";
 import { useSelectedConversation } from "../../hooks/useSelectedConversation";
+import { ConfirmationDialog } from "../ui/ConfirmationDialog";
 
 export function ChatHeader({ isInfoPanelOpen = false, onToggleInfoPanel }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -299,53 +300,26 @@ export function ChatHeader({ isInfoPanelOpen = false, onToggleInfoPanel }) {
         )}
       </div>
 
-      {deleteConfirmOpen && activeConversation ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-chat-title"
-        >
-          <div className="w-full max-w-sm rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-5 shadow-2xl">
-            <h3 id="delete-chat-title" className="text-base font-semibold text-[var(--text-primary)]">
-              Delete this conversation?
-            </h3>
-            <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-              This action will remove the conversation from your chat list. You can start a new
-              conversation later.
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                isDisabled={isDeletingChat}
-                onPress={() => setDeleteConfirmOpen(false)}
-                className="rounded-[8px] text-xs font-medium text-[var(--text-secondary)]"
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="danger"
-                size="sm"
-                isDisabled={isDeletingChat}
-                onPress={async () => {
-                  if (isDeletingChat) return;
-                  setIsDeletingChat(true);
-                  try {
-                    const ok = await deleteConversation(activeConversation.id);
-                    if (ok) setDeleteConfirmOpen(false);
-                  } finally {
-                    setIsDeletingChat(false);
-                  }
-                }}
-                className="rounded-[8px] bg-[var(--status-live)] text-xs font-semibold text-white"
-              >
-                {isDeletingChat ? "Deleting..." : "Delete Chat"}
-              </Button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <ConfirmationDialog
+        isOpen={Boolean(deleteConfirmOpen && activeConversation)}
+        title="Delete this conversation?"
+        description="This action will remove the conversation from your chat list. You can start a new conversation later."
+        confirmLabel={isDeletingChat ? "Deleting..." : "Delete Chat"}
+        cancelLabel="Cancel"
+        variant="danger"
+        isLoading={isDeletingChat}
+        onCancel={() => setDeleteConfirmOpen(false)}
+        onConfirm={async () => {
+          if (isDeletingChat || !activeConversation) return;
+          setIsDeletingChat(true);
+          try {
+            const ok = await deleteConversation(activeConversation.id);
+            if (ok) setDeleteConfirmOpen(false);
+          } finally {
+            setIsDeletingChat(false);
+          }
+        }}
+      />
     </header>
   );
 }

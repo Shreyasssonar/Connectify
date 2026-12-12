@@ -3,6 +3,7 @@ import { CalendarPlusIcon, VideoIcon } from "lucide-react";
 import { useEffect } from "react";
 import { useNavigate } from "react-router";
 import { AppShell } from "../components/layout/AppShell";
+import { CardGridSkeleton, EmptyState } from "../components/ui/StateViews";
 import { useMeetingStore } from "../store/useMeetingStore";
 import { useChatStore } from "../store/useChatStore";
 import { MeetingCard } from "../components/meetings/MeetingCard";
@@ -104,17 +105,24 @@ export default function MeetingsPage() {
         </div>
 
         {isMeetingsLoading ? (
-          <div className="ca-glass-card py-12 text-center text-sm text-[var(--ca-text-secondary)]">
-            Loading meetings...
-          </div>
+          <CardGridSkeleton count={4} cols="md:grid-cols-2" />
         ) : meetings.length === 0 ? (
-          <div className="ca-glass-card border-dashed p-10 text-center">
-            <VideoIcon className="mx-auto mb-3 size-10 text-[var(--ca-accent-secondary)]" />
-            <p className="text-sm font-semibold">No meetings found for this filter.</p>
-            <p className="mt-1 text-xs text-[var(--ca-text-secondary)]">
-              Start an instant meeting or schedule one for later.
-            </p>
-          </div>
+          <EmptyState
+            icon={VideoIcon}
+            title="No meetings found for this filter"
+            description="Start an instant meeting or schedule one for later."
+            action={
+              <Button
+                variant="primary"
+                size="sm"
+                className="ca-btn-gradient rounded-[8px] text-xs font-semibold"
+                onPress={() => setScheduleModalOpen(true)}
+              >
+                <CalendarPlusIcon className="size-3.5" />
+                Schedule Meeting
+              </Button>
+            }
+          />
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {meetings.map((meeting) => (

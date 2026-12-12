@@ -44,6 +44,20 @@ export function ChatComposer() {
   const [recordedAudio, setRecordedAudio] = useState(null); // { file, url, duration }
   const [selectedDocument, setSelectedDocument] = useState(null); // File | null
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [isOffline, setIsOffline] = useState(
+    typeof navigator !== "undefined" ? !navigator.onLine : false,
+  );
+
+  useEffect(() => {
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
 
   const composerText = useChatStore((state) => state.composerText);
   const sendMediaMessage = useChatStore((state) => state.sendMediaMessage);
@@ -307,7 +321,15 @@ export function ChatComposer() {
   };
 
   return (
-    <footer className="relative shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 pb-3 pt-2.5 sm:px-5">
+    <footer className="pb-safe relative shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 pt-2.5 sm:px-5">
+      {isOffline ? (
+        <div
+          role="status"
+          className="mb-2 rounded-[8px] border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-center text-xs font-medium text-amber-300"
+        >
+          You are offline. Messages sent now will wait for retry once connected.
+        </div>
+      ) : null}
       {replyingTo ? (
         <div className="mx-auto mb-2 flex items-center justify-between gap-2 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 py-1.5 text-xs">
           <div className="flex min-w-0 items-center gap-2">

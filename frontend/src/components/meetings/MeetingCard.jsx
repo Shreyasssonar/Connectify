@@ -1,7 +1,9 @@
 import { Button } from "@heroui/react";
 import { CalendarIcon, CopyIcon, ExternalLinkIcon, UsersIcon } from "lucide-react";
+import { useState } from "react";
 import toast from "react-hot-toast";
 import { Link } from "react-router";
+import { ConfirmationDialog } from "../ui/ConfirmationDialog";
 import { MeetingStatusBadge } from "./MeetingStatusBadge";
 
 function formatMeetingDateTime(iso, timeZone) {
@@ -25,6 +27,8 @@ export function MeetingCard({
   onAccept,
   onDecline,
 }) {
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
   const isHost = meeting.myRole === "HOST";
   const canEdit =
     isHost || (meeting.myRole === "CO_HOST" && meeting.settings?.allowCoHostsToEdit !== false);
@@ -117,14 +121,33 @@ export function MeetingCard({
           <Button
             variant="ghost"
             size="sm"
-            onPress={() => {
-              if (window.confirm("Cancel this meeting?")) onCancel?.(meeting._id);
-            }}
+            onPress={() => setCancelConfirmOpen(true)}
           >
-            <span className="text-[var(--ca-danger)]">Cancel</span>
+            <span className="text-[var(--status-live)]">Cancel</span>
           </Button>
         ) : null}
       </div>
+
+      <ConfirmationDialog
+        isOpen={cancelConfirmOpen}
+        title="Cancel this meeting?"
+        description="Participants will be notified that the meeting has been cancelled."
+        confirmLabel="Cancel Meeting"
+        cancelLabel="Keep Meeting"
+        variant="danger"
+        isLoading={isCancelling}
+        onCancel={() => setCancelConfirmOpen(false)}
+        onConfirm={async () => {
+          if (isCancelling) return;
+          setIsCancelling(true);
+          try {
+            await onCancel?.(meeting._id);
+            setCancelConfirmOpen(false);
+          } finally {
+            setIsCancelling(false);
+          }
+        }}
+      />
     </div>
   );
 }

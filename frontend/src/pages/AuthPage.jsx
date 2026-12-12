@@ -9,8 +9,12 @@ function AuthPage() {
         <AuthHeader />
 
         <main className="relative flex flex-1 flex-col overflow-hidden md:flex-row">
-          <AuthHeroPanel />
-          <AuthActionPanel />
+          <div className="order-2 flex flex-1 md:order-1">
+            <AuthHeroPanel />
+          </div>
+          <div className="order-1 flex flex-1 md:order-2">
+            <AuthActionPanel />
+          </div>
         </main>
       </div>
     </div>

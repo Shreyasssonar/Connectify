@@ -6,6 +6,42 @@ import toast from "react-hot-toast";
 
 let lastTypingEmitAt = 0;
 
+export function reconcileSentMessage(messages, createdMessage, clientTempId = "") {
+  const canonicalId = String(createdMessage?._id || "");
+  const tempKey = clientTempId || createdMessage?.clientTempId || "";
+
+  let replaced = false;
+  const next = [];
+
+  for (const msg of messages) {
+    const msgId = String(msg._id || "");
+    const msgTempId = msg.clientTempId || "";
+
+    if (canonicalId && msgId === canonicalId) {
+      if (!replaced) {
+        next.push(createdMessage);
+        replaced = true;
+      }
+      continue;
+    }
+
+    if (tempKey && (msgTempId === tempKey || msgId === tempKey)) {
+      if (!replaced) {
+        next.push(createdMessage);
+        replaced = true;
+      }
+      continue;
+    }
+
+    next.push(msg);
+  }
+
+  if (!replaced) {
+    next.push(createdMessage);
+  }
+  return next;
+}
+
 export const useChatStore = create((set, get) => ({
       users: [],
       conversations: [],
@@ -214,49 +250,153 @@ export const useChatStore = create((set, get) => ({
       },
 
       sendMessage: async (messageData, options = {}) => {
-        const { activeConversationId, messages, replyingTo } = get();
-        if (!activeConversationId) return false;
+        const { activeConversationId, replyingTo } = get();
+        const targetConversationId = options.conversationId || activeConversationId;
+        if (!targetConversationId) return false;
+
+        const authUser = useAuthStore.getState().authUser;
+        const clientTempId =
+          options.clientTempId ||
+          `temp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const isForm = messageData instanceof FormData;
+        const textValue = isForm ? "" : String(messageData?.text || "");
+        const replySnapshot = options.replyTo !== undefined ? options.replyTo : replyingTo;
+
+        const optimisticMessage = {
+          _id: clientTempId,
+          id: clientTempId,
+          clientTempId,
+          conversationId: targetConversationId,
+          senderId: authUser?._id || "me",
+          text: textValue,
+          messageType: isForm ? "FILE" : "TEXT",
+          fileName: options.previewFileName || null,
+          fileSize: options.previewFileSize || null,
+          status: "PENDING",
+          createdAt: new Date().toISOString(),
+          replyTo: replySnapshot
+            ? {
+                _id: replySnapshot.id,
+                text: replySnapshot.text,
+                senderId: replySnapshot.senderId,
+              }
+            : null,
+          _retryData: {
+            messageData,
+            conversationId: targetConversationId,
+            replyTo: replySnapshot || null,
+            previewFileName: options.previewFileName || null,
+            previewFileSize: options.previewFileSize || null,
+          },
+        };
+
+        // Immediately clear composer & insert/update optimistic message
+        set((state) => {
+          const exists = state.messages.some(
+            (m) => m.clientTempId === clientTempId || String(m._id) === clientTempId,
+          );
+          const nextMessages = exists
+            ? state.messages.map((m) =>
+                m.clientTempId === clientTempId || String(m._id) === clientTempId
+                  ? { ...m, status: "PENDING", _error: null }
+                  : m,
+              )
+            : [...state.messages, optimisticMessage];
+
+          return {
+            messages: nextMessages,
+            ...(options.isRetry ? {} : { composerText: "", replyingTo: null }),
+          };
+        });
+
+        // Offline check: do not pretend message was sent
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          set((state) => ({
+            messages: state.messages.map((m) =>
+              m.clientTempId === clientTempId || String(m._id) === clientTempId
+                ? { ...m, status: "FAILED", _error: "You are offline" }
+                : m,
+            ),
+          }));
+          toast.error("You are offline. Message saved as failed — retry when connected.");
+          return false;
+        }
 
         try {
           const socketId = useAuthStore.getState().socket?.id;
           let payload = messageData;
 
-          if (replyingTo?.id) {
+          if (replySnapshot?.id) {
             if (payload instanceof FormData) {
-              payload.append("replyTo", replyingTo.id);
+              if (!payload.has("replyTo")) {
+                payload.append("replyTo", replySnapshot.id);
+              }
             } else {
-              payload = { ...payload, replyTo: replyingTo.id };
+              payload = { ...payload, replyTo: replySnapshot.id };
             }
           }
 
+          const headers = {
+            ...(socketId ? { "x-socket-id": socketId } : {}),
+            "x-client-temp-id": clientTempId,
+          };
+
           const config = {
-            ...(socketId ? { headers: { "x-socket-id": socketId } } : {}),
+            headers,
             ...(typeof options.onUploadProgress === "function"
               ? { onUploadProgress: options.onUploadProgress }
               : {}),
           };
 
           const res = await axiosInstance.post(
-            `/conversations/${activeConversationId}/messages`,
+            `/conversations/${targetConversationId}/messages`,
             payload,
-            Object.keys(config).length > 0 ? config : undefined,
+            config,
           );
           const createdMessage = res.data;
-          const alreadyExists = messages.some(
-            (m) => String(m._id) === String(createdMessage._id),
-          );
-          set({
-            messages: alreadyExists ? messages : [...messages, createdMessage],
-            composerText: "",
-            replyingTo: null,
-          });
-          get().emitTypingStop(activeConversationId);
+
+          set((state) => ({
+            messages: reconcileSentMessage(state.messages, createdMessage, clientTempId),
+          }));
+
+          get().emitTypingStop(targetConversationId);
           get().getConversations();
           return true;
         } catch (error) {
-          toast.error(error.response?.data?.message || "Failed to send message");
+          const errMsg = error.response?.data?.message || "Failed to send message";
+          set((state) => ({
+            messages: state.messages.map((m) =>
+              m.clientTempId === clientTempId || String(m._id) === clientTempId
+                ? { ...m, status: "FAILED", _error: errMsg }
+                : m,
+            ),
+          }));
+          toast.error(errMsg);
           return false;
         }
+      },
+
+      retryMessage: async (clientTempId) => {
+        const failed = get().messages.find(
+          (m) => m.clientTempId === clientTempId || String(m._id) === String(clientTempId),
+        );
+        if (!failed || !failed._retryData || failed.status === "PENDING") return false;
+        return get().sendMessage(failed._retryData.messageData, {
+          clientTempId: failed.clientTempId || String(failed._id),
+          conversationId: failed._retryData.conversationId,
+          replyTo: failed._retryData.replyTo,
+          previewFileName: failed._retryData.previewFileName,
+          previewFileSize: failed._retryData.previewFileSize,
+          isRetry: true,
+        });
+      },
+
+      discardFailedMessage: (clientTempId) => {
+        set((state) => ({
+          messages: state.messages.filter(
+            (m) => m.clientTempId !== clientTempId && String(m._id) !== String(clientTempId),
+          ),
+        }));
       },
 
       editMessage: async (conversationId, messageId, text) => {
@@ -451,13 +591,13 @@ export const useChatStore = create((set, get) => ({
             String(newMessage.conversationId) === String(conversationId);
 
           if (isForActiveConversation) {
-            set((state) => {
-              const alreadyExists = state.messages.some(
-                (m) => String(m._id) === String(newMessage._id),
-              );
-              if (alreadyExists) return state;
-              return { messages: [...state.messages, newMessage] };
-            });
+            set((state) => ({
+              messages: reconcileSentMessage(
+                state.messages,
+                newMessage,
+                newMessage.clientTempId || "",
+              ),
+            }));
 
             const authUserId = useAuthStore.getState().authUser?._id;
             if (authUserId && String(newMessage.senderId) !== String(authUserId)) {
@@ -1004,7 +1144,11 @@ export const useChatStore = create((set, get) => ({
 
         set({ isSendingMedia: true });
         try {
-          return await get().sendMessage(formData, { onUploadProgress });
+          return await get().sendMessage(formData, {
+            onUploadProgress,
+            previewFileName: file.name,
+            previewFileSize: file.size,
+          });
         } finally {
           set({ isSendingMedia: false });
         }

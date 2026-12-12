@@ -14,12 +14,17 @@ export function IncomingCallModal() {
   useEffect(() => {
     if (callState !== "INCOMING" || !activeCall) {
       callSound.stopIncomingCallRing();
-      return;
+      return undefined;
     }
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") rejectIncomingCall();
+    };
+    window.addEventListener("keydown", handleKeyDown);
     return () => {
+      window.removeEventListener("keydown", handleKeyDown);
       callSound.stopIncomingCallRing();
     };
-  }, [callState, activeCall]);
+  }, [callState, activeCall, rejectIncomingCall]);
 
   if (callState !== "INCOMING" || !activeCall) return null;
 
@@ -28,46 +33,56 @@ export function IncomingCallModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="Incoming call"
     >
-      <div className="w-full max-w-sm rounded-3xl border border-border bg-background p-6 text-center shadow-2xl">
-        <div className="mx-auto mb-3 flex size-20 items-center justify-center rounded-full ring-4 ring-accent/30">
+      <div className="w-full max-w-sm rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-6 text-center text-[var(--text-primary)] shadow-2xl">
+        <div className="mx-auto mb-4 flex size-20 items-center justify-center rounded-full ring-4 ring-[var(--accent-primary)]/30">
           <Avatar className="size-18">
             <Avatar.Image alt={peer.fullName} src={peer.profilePic} />
-            <Avatar.Fallback className="text-lg font-semibold">
+            <Avatar.Fallback className="bg-[var(--accent-primary)]/20 text-lg font-semibold">
               {getInitials(peer.fullName || "U")}
             </Avatar.Fallback>
           </Avatar>
         </div>
 
-        <h2 className="text-lg font-bold">{peer.fullName || "Incoming Caller"}</h2>
-        <p className="mt-1 flex items-center justify-center gap-1.5 text-sm text-muted">
-          {isVideo ? <VideoIcon className="size-4 text-accent" /> : <PhoneIcon className="size-4 text-accent" />}
+        <h2 className="text-lg font-semibold">{peer.fullName || "Incoming Caller"}</h2>
+        <p className="mt-1 flex items-center justify-center gap-1.5 text-sm text-[var(--text-secondary)]">
+          {isVideo ? (
+            <VideoIcon className="size-4 text-[var(--accent-primary)]" />
+          ) : (
+            <PhoneIcon className="size-4 text-[var(--accent-primary)]" />
+          )}
           <span>Incoming {isVideo ? "video" : "voice"} call...</span>
         </p>
 
         <div className="mt-6 flex items-center justify-center gap-6">
-          <Button
-            variant="danger"
-            isIconOnly
-            aria-label="Reject call"
-            onPress={rejectIncomingCall}
-            className="size-14 rounded-full"
-          >
-            <PhoneOffIcon className="size-6" />
-          </Button>
-          <Button
-            variant="primary"
-            isIconOnly
-            aria-label="Accept call"
-            onPress={acceptIncomingCall}
-            className="size-14 rounded-full bg-success text-white"
-          >
-            {isVideo ? <VideoIcon className="size-6" /> : <PhoneIcon className="size-6" />}
-          </Button>
+          <div className="flex flex-col items-center gap-1.5">
+            <Button
+              variant="danger"
+              isIconOnly
+              aria-label="Decline call"
+              onPress={rejectIncomingCall}
+              className="size-14 rounded-full bg-[var(--status-live)] text-white"
+            >
+              <PhoneOffIcon className="size-6" />
+            </Button>
+            <span className="text-[11px] font-medium text-[var(--text-secondary)]">Decline</span>
+          </div>
+          <div className="flex flex-col items-center gap-1.5">
+            <Button
+              variant="primary"
+              isIconOnly
+              aria-label="Accept call"
+              onPress={acceptIncomingCall}
+              className="size-14 rounded-full bg-[var(--status-online)] text-white"
+            >
+              {isVideo ? <VideoIcon className="size-6" /> : <PhoneIcon className="size-6" />}
+            </Button>
+            <span className="text-[11px] font-medium text-[var(--text-secondary)]">Accept</span>
+          </div>
         </div>
       </div>
     </div>

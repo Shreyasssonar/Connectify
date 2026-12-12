@@ -95,6 +95,8 @@ function mapConversationToViewModel({
 
     return {
       id: message._id,
+      clientTempId: message.clientTempId || null,
+      error: message._error || null,
       conversationId: message.conversationId || conversation._id,
       senderId,
       senderName: memberNameById.get(senderId) || "User",

@@ -1,9 +1,17 @@
 import { Avatar, Button } from "@heroui/react";
-import { PhoneIcon, PhoneIncomingIcon, PhoneMissedIcon, PhoneOutgoingIcon, VideoIcon } from "lucide-react";
-import { useEffect } from "react";
-import { useNavigate } from "react-router";
+import {
+  CompassIcon,
+  PhoneIcon,
+  PhoneIncomingIcon,
+  PhoneMissedIcon,
+  PhoneOutgoingIcon,
+  VideoIcon,
+} from "lucide-react";
+import { useEffect, useMemo } from "react";
+import { Link, useNavigate } from "react-router";
 import { AppShell } from "../components/layout/AppShell";
-import { getInitials } from "../hooks/useSelectedConversation";
+import { CardGridSkeleton, EmptyState } from "../components/ui/StateViews";
+import { deriveContactsFromConversations, getInitials } from "../hooks/useSelectedConversation";
 import { formatMessageTime } from "../lib/utils";
 import { useAuthStore } from "../store/useAuthStore";
 import { useCallStore } from "../store/useCallStore";
@@ -17,28 +25,39 @@ export default function CallsPage() {
   const initiateCall = useCallStore((state) => state.initiateCall);
   const callState = useCallStore((state) => state.callState);
   const authUser = useAuthStore((state) => state.authUser);
-  const users = useChatStore((state) => state.users);
-  const getUsers = useChatStore((state) => state.getUsers);
+  const conversations = useChatStore((state) => state.conversations);
+  const isConversationsLoading = useChatStore((state) => state.isConversationsLoading);
+  const getConversations = useChatStore((state) => state.getConversations);
   const openDirectConversation = useChatStore((state) => state.openDirectConversation);
 
   useEffect(() => {
     fetchCallHistory();
-    getUsers();
-  }, [fetchCallHistory, getUsers]);
+    getConversations();
+  }, [fetchCallHistory, getConversations]);
 
-  const handleQuickCall = async (userId, callType) => {
+  const quickDialContacts = useMemo(
+    () => deriveContactsFromConversations(conversations, authUser?._id),
+    [conversations, authUser?._id],
+  );
+
+  const handleQuickCall = async (user, callType) => {
+    const userId = user?._id || user;
+    if (!userId) return;
     const conv = await openDirectConversation(userId);
     if (conv?._id) {
       navigate("/");
-      const peer = users.find((u) => String(u._id) === String(userId));
-      if (peer) {
+      const peerObj =
+        typeof user === "object" && user
+          ? user
+          : quickDialContacts.find((u) => String(u._id) === String(userId));
+      if (peerObj) {
         initiateCall({
           conversationId: conv._id,
           callType,
           peer: {
-            name: peer.fullName,
-            avatarUrl: peer.profilePic,
-            initials: getInitials(peer.fullName),
+            name: peerObj.fullName,
+            avatarUrl: peerObj.profilePic,
+            initials: getInitials(peerObj.fullName),
           },
         });
       }
@@ -52,22 +71,18 @@ export default function CallsPage() {
     >
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="space-y-3 lg:col-span-2">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-[var(--ca-text-muted)]">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
             Call History
           </h2>
 
           {isHistoryLoading ? (
-            <div className="ca-glass-card py-12 text-center text-sm text-[var(--ca-text-secondary)]">
-              Loading call history...
-            </div>
+            <CardGridSkeleton count={3} cols="grid-cols-1" />
           ) : callHistory.length === 0 ? (
-            <div className="ca-glass-card flex flex-col items-center gap-2 py-12 text-center">
-              <PhoneIcon className="size-10 text-[var(--ca-text-muted)]" />
-              <p className="text-sm font-semibold">No calls yet</p>
-              <p className="text-xs text-[var(--ca-text-secondary)]">
-                Start a voice or video call from any chat or contact.
-              </p>
-            </div>
+            <EmptyState
+              icon={PhoneIcon}
+              title="No calls yet"
+              description="Start a voice or video call from any chat or contact."
+            />
           ) : (
             <div className="space-y-2.5">
               {callHistory.map((call) => {
@@ -87,16 +102,20 @@ export default function CallsPage() {
                         <Avatar.Fallback>{getInitials(peerName)}</Avatar.Fallback>
                       </Avatar>
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold">{peerName}</p>
-                        <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--ca-text-secondary)]">
+                        <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                          {peerName}
+                        </p>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--text-secondary)]">
                           {isMissed ? (
-                            <PhoneMissedIcon className="size-3.5 text-[var(--ca-danger)]" />
+                            <PhoneMissedIcon className="size-3.5 text-[var(--status-live)]" />
                           ) : isCaller ? (
-                            <PhoneOutgoingIcon className="size-3.5 text-[var(--ca-success)]" />
+                            <PhoneOutgoingIcon className="size-3.5 text-[var(--status-online)]" />
                           ) : (
-                            <PhoneIncomingIcon className="size-3.5 text-[var(--ca-accent-cyan)]" />
+                            <PhoneIncomingIcon className="size-3.5 text-[var(--accent-primary)]" />
                           )}
                           <span>{call.callType === "VIDEO" ? "Video call" : "Voice call"}</span>
+                          <span>•</span>
+                          <span>{call.status}</span>
                           <span>•</span>
                           <span>{formatMessageTime(call.createdAt)}</span>
                         </div>
@@ -111,7 +130,7 @@ export default function CallsPage() {
                           isIconOnly
                           isDisabled={callState !== "IDLE"}
                           aria-label={`Audio call ${peerName}`}
-                          onPress={() => handleQuickCall(peer._id, "AUDIO")}
+                          onPress={() => handleQuickCall(peer, "AUDIO")}
                         >
                           <PhoneIcon className="size-4" />
                         </Button>
@@ -121,7 +140,7 @@ export default function CallsPage() {
                           isIconOnly
                           isDisabled={callState !== "IDLE"}
                           aria-label={`Video call ${peerName}`}
-                          onPress={() => handleQuickCall(peer._id, "VIDEO")}
+                          onPress={() => handleQuickCall(peer, "VIDEO")}
                         >
                           <VideoIcon className="size-4" />
                         </Button>
@@ -135,47 +154,68 @@ export default function CallsPage() {
         </div>
 
         <div className="space-y-3">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-[var(--ca-text-muted)]">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
             Quick Dial
           </h2>
-          <div className="ca-glass-card space-y-2 p-3">
-            {users.slice(0, 8).map((u) => (
-              <div
-                key={u._id}
-                className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 hover:bg-[var(--ca-glass-hover)]"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <Avatar className="size-8 shrink-0">
-                    <Avatar.Image alt={u.fullName} src={u.profilePic} />
-                    <Avatar.Fallback className="text-xs">{getInitials(u.fullName)}</Avatar.Fallback>
-                  </Avatar>
-                  <span className="truncate text-xs font-medium">{u.fullName}</span>
+          {isConversationsLoading && quickDialContacts.length === 0 ? (
+            <CardGridSkeleton count={2} cols="grid-cols-1" />
+          ) : quickDialContacts.length === 0 ? (
+            <EmptyState
+              icon={PhoneIcon}
+              title="No contacts to dial"
+              description="Start a conversation first to quick-dial your contacts."
+              action={
+                <Link
+                  to="/find-people"
+                  className="ca-btn-gradient inline-flex items-center gap-1.5 rounded-[8px] px-3 py-1.5 text-xs font-semibold text-white"
+                >
+                  <CompassIcon className="size-3.5" />
+                  Discover People
+                </Link>
+              }
+            />
+          ) : (
+            <div className="ca-glass-card space-y-1.5 p-3">
+              {quickDialContacts.slice(0, 8).map((u) => (
+                <div
+                  key={u._id}
+                  className="flex items-center justify-between gap-2 rounded-[8px] px-2.5 py-2 transition-colors duration-150 hover:bg-[var(--bg-surface-hover)]"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <Avatar className="size-8 shrink-0">
+                      <Avatar.Image alt={u.fullName} src={u.profilePic} />
+                      <Avatar.Fallback className="text-xs">{getInitials(u.fullName)}</Avatar.Fallback>
+                    </Avatar>
+                    <span className="truncate text-xs font-medium text-[var(--text-primary)]">
+                      {u.fullName}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      isIconOnly
+                      isDisabled={callState !== "IDLE"}
+                      aria-label={`Voice call ${u.fullName}`}
+                      onPress={() => handleQuickCall(u, "AUDIO")}
+                    >
+                      <PhoneIcon className="size-3.5" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      isIconOnly
+                      isDisabled={callState !== "IDLE"}
+                      aria-label={`Video call ${u.fullName}`}
+                      onPress={() => handleQuickCall(u, "VIDEO")}
+                    >
+                      <VideoIcon className="size-3.5" />
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    isIconOnly
-                    isDisabled={callState !== "IDLE"}
-                    aria-label={`Call ${u.fullName}`}
-                    onPress={() => handleQuickCall(u._id, "AUDIO")}
-                  >
-                    <PhoneIcon className="size-3.5" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    isIconOnly
-                    isDisabled={callState !== "IDLE"}
-                    aria-label={`Video call ${u.fullName}`}
-                    onPress={() => handleQuickCall(u._id, "VIDEO")}
-                  >
-                    <VideoIcon className="size-3.5" />
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </AppShell>
