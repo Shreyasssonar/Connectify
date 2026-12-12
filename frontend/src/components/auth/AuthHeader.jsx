@@ -1,5 +1,4 @@
 import { APP_NAME, AppLogo } from "../AppLogo";
-import { ThemeToggle } from "../ThemeToggle";
 
 function AuthHeader() {
   return (
@@ -14,10 +13,6 @@ function AuthHeader() {
             Complete Communication Platform
           </p>
         </div>
-      </div>
-
-      <div className="flex shrink-0 items-center gap-2">
-        <ThemeToggle />
       </div>
     </header>
   );

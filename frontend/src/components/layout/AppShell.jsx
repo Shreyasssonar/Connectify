@@ -1,25 +1,19 @@
-import { Avatar, Button } from "@heroui/react";
-import { UserButton } from "@clerk/react";
+import { Avatar } from "@heroui/react";
 import {
   BellIcon,
   BookmarkIcon,
   CalendarIcon,
   CompassIcon,
   HashIcon,
-  MenuIcon,
   MessageSquareIcon,
-  MoonIcon,
   PhoneIcon,
   SearchIcon,
   SettingsIcon,
-  SunIcon,
   UserCheckIcon,
-  XIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, NavLink } from "react-router";
 import { APP_NAME, AppLogo } from "../AppLogo";
-import { useTheme } from "../../context/theme";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useChatStore } from "../../store/useChatStore";
 import { getInitials } from "../../hooks/useSelectedConversation";
@@ -73,33 +67,6 @@ function RailItem({ item, badge = 0 }) {
   );
 }
 
-function DrawerNavItem({ item, badge = 0, onClick }) {
-  const Icon = item.icon;
-  return (
-    <NavLink
-      to={item.to}
-      end={item.to === "/"}
-      onClick={onClick}
-      className={({ isActive }) =>
-        [
-          "flex items-center gap-3 rounded-[8px] px-3 py-2 text-[13px] font-medium transition-colors duration-150",
-          isActive
-            ? "bg-[var(--bg-surface-elevated)] text-[var(--text-primary)] ring-1 ring-[var(--border-subtle)]"
-            : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]",
-        ].join(" ")
-      }
-    >
-      <Icon className="size-4 shrink-0" strokeWidth={1.9} aria-hidden />
-      <span className="flex-1 truncate">{item.label}</span>
-      {badge > 0 ? (
-        <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--accent-primary)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white">
-          {badge > 99 ? "99+" : badge}
-        </span>
-      ) : null}
-    </NavLink>
-  );
-}
-
 export function AppShell({
   title,
   description,
@@ -108,10 +75,8 @@ export function AppShell({
   hideMobileBottomNav = false,
   children,
 }) {
-  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
 
-  const { theme, toggleTheme } = useTheme();
   const authUser = useAuthStore((state) => state.authUser);
   const conversations = useChatStore((state) => state.conversations);
 
@@ -135,12 +100,6 @@ export function AppShell({
     { to: "/calls", label: "Calls", shortLabel: "Calls", icon: PhoneIcon },
     { to: "/meetings", label: "Meetings", shortLabel: "Meetings", icon: CalendarIcon },
     { to: "/find-people", label: "Discover", shortLabel: "Discover", icon: CompassIcon },
-  ];
-
-  const secondaryNav = [
-    { to: "/saved", label: "Saved Messages", icon: BookmarkIcon },
-    { to: "/notifications", label: "Notifications", icon: BellIcon, badge: totalUnread },
-    { to: "/settings", label: "Settings", icon: SettingsIcon },
   ];
 
   return (
@@ -250,88 +209,6 @@ export function AppShell({
         </div>
       </aside>
 
-      {/* Mobile Drawer Backdrop */}
-      {mobileDrawerOpen ? (
-        <div
-          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs md:hidden"
-          onClick={() => setMobileDrawerOpen(false)}
-          aria-hidden
-        />
-      ) : null}
-
-      {/* Mobile Slide-Over Drawer */}
-      <aside
-        className={[
-          "fixed inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] transition-transform duration-200 md:hidden",
-          mobileDrawerOpen ? "translate-x-0" : "-translate-x-full",
-        ].join(" ")}
-        aria-label="Mobile navigation"
-      >
-        <div className="flex h-14 items-center justify-between border-b border-[var(--border-subtle)] px-4">
-          <Link
-            to="/"
-            onClick={() => setMobileDrawerOpen(false)}
-            className="flex items-center gap-2.5"
-          >
-            <AppLogo size={30} className="rounded-xl" />
-            <span className="text-base font-semibold tracking-tight">{APP_NAME}</span>
-          </Link>
-          <Button
-            variant="ghost"
-            size="sm"
-            isIconOnly
-            aria-label="Close menu"
-            onPress={() => setMobileDrawerOpen(false)}
-          >
-            <XIcon className="size-5" />
-          </Button>
-        </div>
-
-        <div className="ca-scroll flex-1 space-y-4 overflow-y-auto px-3 py-3">
-          <div className="space-y-1">
-            {primaryNav.map((item) => (
-              <DrawerNavItem
-                key={item.to}
-                item={item}
-                badge={item.badge || 0}
-                onClick={() => setMobileDrawerOpen(false)}
-              />
-            ))}
-          </div>
-
-          <div className="space-y-1 border-t border-[var(--border-subtle)] pt-3">
-            {secondaryNav.map((item) => (
-              <DrawerNavItem
-                key={item.to}
-                item={item}
-                badge={item.badge || 0}
-                onClick={() => setMobileDrawerOpen(false)}
-              />
-            ))}
-          </div>
-        </div>
-
-        <div className="border-t border-[var(--border-subtle)] p-3">
-          <div className="flex items-center justify-between gap-2 rounded-[12px] bg-[var(--bg-surface-elevated)] p-2.5">
-            <Link
-              to="/profile"
-              onClick={() => setMobileDrawerOpen(false)}
-              className="flex min-w-0 flex-1 items-center gap-2.5"
-            >
-              <Avatar className="size-9">
-                <Avatar.Image alt={authUser?.fullName || "User"} src={authUser?.profilePic} />
-                <Avatar.Fallback>{getInitials(authUser?.fullName || "U")}</Avatar.Fallback>
-              </Avatar>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold">{authUser?.fullName || "Profile"}</p>
-                <p className="text-xs text-[var(--status-online)]">Online</p>
-              </div>
-            </Link>
-            <UserButton appearance={{ elements: { avatarBox: "size-7" } }} />
-          </div>
-        </div>
-      </aside>
-
       {/* Main Content Area (Zones 2-4) */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
         {/* Top Header (56px): always shown on non-fullBleed pages, and on mobile for fullBleed */}
@@ -341,36 +218,24 @@ export function AppShell({
             fullBleed ? "flex md:hidden" : "flex",
           ].join(" ")}
         >
-          <div className="flex min-w-0 items-center gap-2.5">
-            <Button
-              variant="ghost"
-              size="sm"
-              isIconOnly
-              aria-label="Open navigation menu"
-              onPress={() => setMobileDrawerOpen(true)}
-              className="md:hidden"
-            >
-              <MenuIcon className="size-5" />
-            </Button>
-            {title ? (
-              <div className="min-w-0">
-                <h1 className="truncate text-base font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
-                  {title}
-                </h1>
-                {description ? (
-                  <p className="hidden truncate text-xs text-[var(--text-secondary)] sm:block">
-                    {description}
-                  </p>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
+          {title ? (
+            <div className="min-w-0 shrink-0 sm:max-w-[220px]">
+              <h1 className="truncate text-base font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+                {title}
+              </h1>
+              {description ? (
+                <p className="hidden truncate text-xs text-[var(--text-secondary)] sm:block">
+                  {description}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
 
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
             aria-label="Open global search"
-            className="flex h-9 max-w-sm flex-1 items-center justify-between gap-2 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 text-[13px] text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+            className="flex h-9 min-w-0 max-w-sm flex-1 items-center justify-between gap-2 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 text-[13px] text-[var(--text-muted)] transition-colors duration-150 hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
           >
             <span className="flex min-w-0 items-center gap-2">
               <SearchIcon className="size-3.5 shrink-0" />
@@ -381,19 +246,9 @@ export function AppShell({
             </kbd>
           </button>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            {headerActions}
-            <Button
-              variant="ghost"
-              size="sm"
-              isIconOnly
-              aria-label="Toggle light or dark mode"
-              onPress={toggleTheme}
-              className="rounded-[8px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-            >
-              {theme === "dark" ? <SunIcon className="size-4" /> : <MoonIcon className="size-4" />}
-            </Button>
-          </div>
+          {headerActions ? (
+            <div className="flex shrink-0 items-center gap-1.5">{headerActions}</div>
+          ) : null}
         </header>
 
         {fullBleed ? (

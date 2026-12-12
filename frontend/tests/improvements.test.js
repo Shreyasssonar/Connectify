@@ -130,6 +130,12 @@ test("Contacts, Sidebar, Chat List, Confirmations, and Contextual Workspace defa
   assert.match(chatPage, /useState\(false\)/);
   assert.doesNotMatch(chatPage, /getUsers\(\)/);
   assert.doesNotMatch(appShell, /QuickActionModal/);
+  assert.doesNotMatch(appShell, /MenuIcon|Open navigation menu|toggleTheme|Toggle light or dark mode/);
+  assert.match(appShell, /Global navigation rail/);
+  assert.match(appShell, /Mobile quick navigation/);
+
+  const authHeader = fs.readFileSync(path.join(srcRoot, "components/auth/AuthHeader.jsx"), "utf8");
+  assert.doesNotMatch(authHeader, /ThemeToggle/);
 
   assert.match(chatSidebar, /No conversations yet/);
   assert.match(chatSidebar, /Discover people or start a conversation to get connected\./);
