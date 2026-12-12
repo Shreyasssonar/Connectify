@@ -4,6 +4,8 @@ import {
   CheckCheckIcon,
   CheckIcon,
   CopyIcon,
+  DownloadIcon,
+  FileTextIcon,
   ForwardIcon,
   PencilIcon,
   PinIcon,
@@ -12,7 +14,10 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import toast from "react-hot-toast";
+import { canDeleteMessageForEveryone } from "../../lib/utils";
+import { formatFileSize, getFileExtension } from "../../lib/documentUpload";
 import { withTransform } from "../../lib/imagekit";
+import { MessageAudio } from "./MessageAudio";
 import { MessageVideo } from "./MessageVideo";
 import { useChatStore } from "../../store/useChatStore";
 import { useAuthStore } from "../../store/useAuthStore";
@@ -48,6 +53,10 @@ function MessageStatusIcon({ status }) {
 
 export function MessageBubble({ message, isHighlighted = false }) {
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [showDeleteMenu, setShowDeleteMenu] = useState(false);
+  const [canDeleteEveryone, setCanDeleteEveryone] = useState(false);
+  const [confirmDeleteEveryone, setConfirmDeleteEveryone] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const authUser = useAuthStore((state) => state.authUser);
   const setReplyingTo = useChatStore((state) => state.setReplyingTo);
@@ -69,6 +78,8 @@ export function MessageBubble({ message, isHighlighted = false }) {
   const isDeleted = Boolean(message.deletedAt);
   const hasImage = !isDeleted && Boolean(message.imageUrl);
   const hasVideo = !isDeleted && Boolean(message.videoUrl);
+  const hasAudio = !isDeleted && Boolean(message.audioUrl);
+  const hasFile = !isDeleted && Boolean(message.fileUrl);
   const groupedReactions = groupReactions(message.reactions, authUser?._id);
 
   const handleToggleSave = () => {
@@ -103,8 +114,8 @@ export function MessageBubble({ message, isHighlighted = false }) {
         }`}
       >
         <div
-          className={`rounded-2xl px-3.5 py-2.5 text-[14.5px] leading-snug ${
-            isOwnMessage ? "ca-bubble-outgoing rounded-br-md" : "ca-bubble-incoming rounded-bl-md"
+          className={`rounded-[12px] px-3.5 py-2 text-[14px] leading-[1.5] ${
+            isOwnMessage ? "ca-bubble-outgoing rounded-br-xs" : "ca-bubble-incoming rounded-bl-xs"
           }`}
         >
           {message.forwardedFrom && !isDeleted ? (
@@ -155,6 +166,49 @@ export function MessageBubble({ message, isHighlighted = false }) {
                 />
               ) : null}
               {hasVideo ? <MessageVideo src={message.videoUrl} /> : null}
+              {hasAudio ? (
+                <MessageAudio
+                  src={message.audioUrl}
+                  duration={message.audioDuration}
+                  isOwnMessage={isOwnMessage}
+                />
+              ) : null}
+              {hasFile ? (
+                <a
+                  href={message.fileUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  download={message.fileName || true}
+                  className={[
+                    "mb-1 flex w-full max-w-[420px] items-center gap-3 rounded-[10px] border p-2.5 transition-colors duration-150",
+                    isOwnMessage
+                      ? "border-white/20 bg-black/20 text-white hover:bg-black/30"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]",
+                  ].join(" ")}
+                >
+                  <div
+                    className={`flex size-9 shrink-0 items-center justify-center rounded-[8px] ${
+                      isOwnMessage ? "bg-white/20 text-white" : "bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]"
+                    }`}
+                  >
+                    <FileTextIcon className="size-4.5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-semibold">
+                      {message.fileName || "Document"}
+                    </p>
+                    <p
+                      className={`text-[11px] uppercase ${
+                        isOwnMessage ? "text-white/75" : "text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {getFileExtension(message.fileName) || "FILE"}
+                      {message.fileSize ? ` • ${formatFileSize(message.fileSize)}` : ""}
+                    </p>
+                  </div>
+                  <DownloadIcon className="size-4 shrink-0 opacity-80" aria-hidden />
+                </a>
+              ) : null}
               {message.text ? (
                 <p className="whitespace-pre-wrap wrap-break-word">{message.text}</p>
               ) : null}
@@ -272,19 +326,48 @@ export function MessageBubble({ message, isHighlighted = false }) {
             ) : null}
             <button
               type="button"
-              title={isOwnMessage ? "Delete for everyone" : "Delete for me"}
+              title="Delete message"
               aria-label="Delete message"
-              onClick={() =>
-                deleteMessage(
-                  message.conversationId,
-                  message.id,
-                  isOwnMessage ? "everyone" : "me",
-                )
-              }
+              onClick={() => {
+                setShowEmojiPicker(false);
+                setCanDeleteEveryone(canDeleteMessageForEveryone(message));
+                setShowDeleteMenu((v) => !v);
+              }}
               className="rounded-lg p-1 text-[var(--ca-text-muted)] hover:bg-[var(--ca-glass-hover)] hover:text-[var(--ca-danger)]"
             >
               <Trash2Icon className="size-3.5" />
             </button>
+
+            {showDeleteMenu ? (
+              <div
+                className={`ca-glass-elevated absolute bottom-7 z-20 w-44 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-1 shadow-xl ${
+                  isOwnMessage ? "right-0" : "left-0"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setShowDeleteMenu(false);
+                    await deleteMessage(message.conversationId, message.id, "me");
+                  }}
+                  className="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                >
+                  Delete for me
+                </button>
+                {canDeleteEveryone ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDeleteMenu(false);
+                      setConfirmDeleteEveryone(true);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-xs font-medium text-[var(--status-live)] hover:bg-[var(--bg-surface-hover)]"
+                  >
+                    Delete for everyone
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
 
             {showEmojiPicker ? (
               <div
@@ -328,6 +411,53 @@ export function MessageBubble({ message, isHighlighted = false }) {
               <span className="text-[10px] font-semibold">{r.count}</span>
             </button>
           ))}
+        </div>
+      ) : null}
+      {confirmDeleteEveryone ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={`delete-msg-title-${message.id}`}
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-5 shadow-2xl">
+            <h3
+              id={`delete-msg-title-${message.id}`}
+              className="text-base font-semibold text-[var(--text-primary)]"
+            >
+              Delete this message for everyone?
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+              This message will be replaced with a deleted-message notice for all participants.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setConfirmDeleteEveryone(false)}
+                className="rounded-[8px] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={async () => {
+                  if (isDeleting) return;
+                  setIsDeleting(true);
+                  try {
+                    const ok = await deleteMessage(message.conversationId, message.id, "everyone");
+                    if (ok) setConfirmDeleteEveryone(false);
+                  } finally {
+                    setIsDeleting(false);
+                  }
+                }}
+                className="rounded-[8px] bg-[var(--status-live)] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
+              >
+                {isDeleting ? "Deleting..." : "Delete for everyone"}
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
     </div>

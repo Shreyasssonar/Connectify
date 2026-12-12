@@ -1,4 +1,4 @@
-import { LockIcon, UsersIcon } from "lucide-react";
+import { LockIcon, SparklesIcon, UsersIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { MeetingConnectionStatus } from "./MeetingConnectionStatus";
 
@@ -23,28 +23,47 @@ export function MeetingRoomHeader({
   }, []);
 
   return (
-    <header className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-zinc-900/90 px-4 py-3 text-white">
-      <div className="min-w-0">
-        <div className="flex items-center gap-2">
-          <h1 className="truncate text-base font-bold">{title}</h1>
-          <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold">
-            {status}
-          </span>
-          {isLocked ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-400">
-              <LockIcon className="size-3" /> Locked
-            </span>
+    <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 text-[var(--text-primary)]">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <h1 className="truncate text-base font-semibold tracking-[-0.01em]">{title}</h1>
+        <span className="text-[var(--text-muted)]" aria-hidden>•</span>
+        <span className="nexus-tabular text-[13px] font-medium text-[var(--text-secondary)]">
+          {formatDuration(elapsed)}
+        </span>
+        <span className="hidden text-[var(--text-muted)] sm:inline" aria-hidden>•</span>
+        <span className="hidden text-xs font-medium text-[var(--text-secondary)] sm:inline">
+          1080p HD
+        </span>
+        <span
+          className={[
+            "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
+            status === "LIVE"
+              ? "bg-[var(--status-live)]/20 text-[var(--status-live)]"
+              : "bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)]",
+          ].join(" ")}
+        >
+          {status === "LIVE" ? (
+            <span className="size-1.5 rounded-full bg-[var(--status-live)]" aria-hidden />
           ) : null}
-        </div>
+          {status}
+        </span>
+        {isLocked ? (
+          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-400">
+            <LockIcon className="size-3" /> Locked
+          </span>
+        ) : null}
       </div>
 
-      <div className="flex items-center gap-3 text-xs">
-        <MeetingConnectionStatus state={connectionState} />
-        <span className="inline-flex items-center gap-1 text-zinc-300">
-          <UsersIcon className="size-3.5" />
-          {participantCount}
+      <div className="flex shrink-0 items-center gap-2.5 text-xs">
+        <span className="nexus-ai-badge hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium sm:inline-flex">
+          <SparklesIcon className="size-3 text-[#A855F7]" />
+          <span>AI Ready</span>
         </span>
-        <span className="tabular-nums text-zinc-400">{formatDuration(elapsed)}</span>
+        <MeetingConnectionStatus state={connectionState} />
+        <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)]">
+          <UsersIcon className="size-3.5" />
+          <span className="nexus-tabular">{participantCount}</span>
+        </span>
       </div>
     </header>
   );

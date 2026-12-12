@@ -35,7 +35,7 @@ function MeetingRoomInner({
   const isLocked = useLiveKitMeetingStore((state) => state.isLocked);
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-zinc-950">
+    <div className="relative flex h-dvh w-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <MeetingRoomHeader
         title={title}
         status={status}
@@ -44,8 +44,17 @@ function MeetingRoomInner({
         participantCount={participants.length}
       />
 
-      <div className="flex flex-1 overflow-hidden">
-        <MeetingVideoGrid />
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+          <MeetingVideoGrid />
+          <MeetingMediaControls
+            permissions={permissions}
+            isGuest={isGuest}
+            meetingId={meetingId}
+            guestToken={guestToken}
+            onRequestLeave={onRequestLeave}
+          />
+        </div>
         <MeetingChatPanel
           isGuest={isGuest}
           meetingId={meetingId}
@@ -63,13 +72,6 @@ function MeetingRoomInner({
       </div>
 
       <MeetingAudioRenderer />
-      <MeetingMediaControls
-        permissions={permissions}
-        isGuest={isGuest}
-        meetingId={meetingId}
-        guestToken={guestToken}
-        onRequestLeave={onRequestLeave}
-      />
     </div>
   );
 }

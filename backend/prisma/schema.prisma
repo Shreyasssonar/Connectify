@@ -25,6 +25,7 @@ enum MessageType {
   TEXT
   IMAGE
   VIDEO
+  AUDIO
   FILE
   SYSTEM
 }
@@ -171,6 +172,7 @@ model User {
   sentMessages         Message[]            @relation("MessageSender")
   messageReceipts      MessageReceipt[]
   messageReactions     MessageReaction[]
+  messageDeletions     MessageDeletion[]
   pinnedMessages       PinnedMessage[]
   savedMessages        SavedMessage[]
 
@@ -326,6 +328,7 @@ model ConversationMember {
 
   @@unique([conversationId, userId])
   @@index([userId, isActive])
+  @@index([userId, isActive, isArchived])
   @@index([userId, conversationId])
   @@map("conversation_members")
 }
@@ -341,6 +344,14 @@ model Message {
   text                      String?
   image                     String?
   video                     String?
+  audio                     String?
+  audioMimeType             String?       @map("audio_mime_type")
+  audioSize                 Int?          @map("audio_size")
+  audioDuration             Int?          @map("audio_duration")
+  fileUrl                   String?       @map("file_url")
+  fileName                  String?       @map("file_name")
+  fileMimeType              String?       @map("file_mime_type")
+  fileSize                  Int?          @map("file_size")
   messageType               MessageType   @default(TEXT) @map("message_type")
   systemData                Json?         @map("system_data")
   status                    MessageStatus @default(SENT)
@@ -363,11 +374,13 @@ model Message {
   lastForConversations Conversation[]  @relation("ConversationLastMessage")
   receipts         MessageReceipt[]
   reactions        MessageReaction[]
+  deletions        MessageDeletion[]
   attachments      MessageAttachment[]
   pins             PinnedMessage[]
   savedBy          SavedMessage[]
 
   @@index([conversationId, createdAt(sort: Desc)])
+  @@index([conversationId, deletedAt, createdAt])
   @@index([senderId, createdAt(sort: Desc)])
   @@map("messages")
 }
@@ -400,6 +413,20 @@ model MessageReaction {
   @@unique([messageId, userId, emoji])
   @@index([messageId, userId])
   @@map("message_reactions")
+}
+
+model MessageDeletion {
+  id        String   @id @default(uuid()) @db.Uuid
+  messageId String   @map("message_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  deletedAt DateTime @default(now()) @map("deleted_at")
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([userId, messageId])
+  @@map("message_deletions")
 }
 
 model MessageAttachment {

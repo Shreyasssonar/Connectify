@@ -9,6 +9,7 @@ import {
   PhoneIcon,
   PinIcon,
   SearchIcon,
+  Trash2Icon,
   VideoIcon,
   XIcon,
 } from "lucide-react";
@@ -23,8 +24,11 @@ import { useSelectedConversation } from "../../hooks/useSelectedConversation";
 
 export function ChatHeader({ isInfoPanelOpen = false, onToggleInfoPanel }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [isDeletingChat, setIsDeletingChat] = useState(false);
 
   const setActiveConversationId = useChatStore((state) => state.setActiveConversationId);
+  const deleteConversation = useChatStore((state) => state.deleteConversation);
   const pinnedMessages = useChatStore((state) => state.pinnedMessages);
   const togglePinsPanel = useChatStore((state) => state.togglePinsPanel);
   const isSearchOpen = useChatStore((state) => state.isSearchOpen);
@@ -64,7 +68,7 @@ export function ChatHeader({ isInfoPanelOpen = false, onToggleInfoPanel }) {
   };
 
   return (
-    <header className="ca-glass-panel sticky top-0 z-10 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--ca-glass-border)] px-3 sm:px-4">
+    <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4">
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
         {activeConversation && !isLargeScreen ? (
           <Button
@@ -263,10 +267,21 @@ export function ChatHeader({ isInfoPanelOpen = false, onToggleInfoPanel }) {
                     setActiveConversationId(null);
                     setMenuOpen(false);
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--ca-danger)] hover:bg-[var(--ca-glass-hover)]"
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--ca-text-secondary)] hover:bg-[var(--ca-glass-hover)]"
                 >
                   <XIcon className="size-3.5" />
                   <span>Close chat</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setDeleteConfirmOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--status-live)] hover:bg-[var(--ca-glass-hover)]"
+                >
+                  <Trash2Icon className="size-3.5" />
+                  <span>Delete Chat</span>
                 </button>
               </div>
             ) : null}
@@ -283,6 +298,54 @@ export function ChatHeader({ isInfoPanelOpen = false, onToggleInfoPanel }) {
           </Button>
         )}
       </div>
+
+      {deleteConfirmOpen && activeConversation ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-chat-title"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-5 shadow-2xl">
+            <h3 id="delete-chat-title" className="text-base font-semibold text-[var(--text-primary)]">
+              Delete this conversation?
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+              This action will remove the conversation from your chat list. You can start a new
+              conversation later.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                isDisabled={isDeletingChat}
+                onPress={() => setDeleteConfirmOpen(false)}
+                className="rounded-[8px] text-xs font-medium text-[var(--text-secondary)]"
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                isDisabled={isDeletingChat}
+                onPress={async () => {
+                  if (isDeletingChat) return;
+                  setIsDeletingChat(true);
+                  try {
+                    const ok = await deleteConversation(activeConversation.id);
+                    if (ok) setDeleteConfirmOpen(false);
+                  } finally {
+                    setIsDeletingChat(false);
+                  }
+                }}
+                className="rounded-[8px] bg-[var(--status-live)] text-xs font-semibold text-white"
+              >
+                {isDeletingChat ? "Deleting..." : "Delete Chat"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </header>
   );
 }

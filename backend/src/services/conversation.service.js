@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import prisma from "../lib/prisma.js";
 import { buildDirectConversationKey } from "../lib/constants.js";
 import { isValidId } from "../lib/id.js";
@@ -26,6 +27,9 @@ export function formatMessage(msg) {
         text: msg.replyTo.text,
         image: msg.replyTo.image,
         video: msg.replyTo.video,
+        audio: msg.replyTo.audio || null,
+        fileUrl: msg.replyTo.fileUrl || null,
+        fileName: msg.replyTo.fileName || null,
         messageType: msg.replyTo.messageType,
         senderId: msg.replyTo.senderId,
         deletedAt: msg.replyTo.deletedAt,
@@ -57,6 +61,14 @@ export function formatMessage(msg) {
     text: msg.text,
     image: msg.image,
     video: msg.video,
+    audio: msg.audio || null,
+    audioMimeType: msg.audioMimeType || null,
+    audioSize: msg.audioSize ?? null,
+    audioDuration: msg.audioDuration ?? null,
+    fileUrl: msg.fileUrl || null,
+    fileName: msg.fileName || null,
+    fileMimeType: msg.fileMimeType || null,
+    fileSize: msg.fileSize ?? null,
     messageType: msg.messageType,
     systemData: msg.systemData,
     status: msg.status,
@@ -82,6 +94,7 @@ export function formatConversation(conv, memberRows = [], unreadCount = 0) {
       _id: user.id || m.userId,
       id: user.id || m.userId,
       fullName: user.fullName || "",
+      username: user.username || "",
       email: user.email || "",
       profilePic: user.profilePic || "",
       role: m.role,
@@ -192,13 +205,13 @@ export async function findOrCreateDirectConversation(myId, targetUserId) {
     }
   }
 
-  // Ensure both members are active
+  // Ensure both members are active and unarchived when starting/re-opening a direct chat
   await Promise.all([
     prisma.conversationMember.upsert({
       where: {
         conversationId_userId: { conversationId: conversation.id, userId: myId },
       },
-      update: { isActive: true },
+      update: { isActive: true, isArchived: false },
       create: { conversationId: conversation.id, userId: myId, role: "MEMBER", isActive: true },
     }),
     prisma.conversationMember.upsert({
@@ -225,28 +238,57 @@ export async function findOrCreateDirectConversation(myId, targetUserId) {
   return { conversation, members, created };
 }
 
-export async function getUserConversations(userId) {
+export async function getUserConversations(userId, { page = 1, limit = 50 } = {}) {
+  const safePage = Math.max(1, Number.parseInt(page, 10) || 1);
+  const safeLimit = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 50));
+  const skip = (safePage - 1) * safeLimit;
+
   const myMemberships = await prisma.conversationMember.findMany({
     where: { userId, isActive: true, isArchived: false },
+    select: { conversationId: true, lastReadAt: true },
   });
 
   if (myMemberships.length === 0) return [];
 
   const conversationIds = myMemberships.map((m) => m.conversationId);
-  const membershipByConvId = new Map(myMemberships.map((m) => [m.conversationId, m]));
 
-  const [conversations, allMembers] = await Promise.all([
-    prisma.conversation.findMany({
-      where: { id: { in: conversationIds }, isActive: true },
-      include: { lastMessage: true },
-      orderBy: [{ lastMessageAt: "desc" }, { updatedAt: "desc" }],
-    }),
+  const conversations = await prisma.conversation.findMany({
+    where: { id: { in: conversationIds }, isActive: true },
+    include: { lastMessage: true },
+    orderBy: [{ lastMessageAt: "desc" }, { updatedAt: "desc" }],
+    skip,
+    take: safeLimit,
+  });
+
+  if (conversations.length === 0) return [];
+
+  const pageConvIds = conversations.map((c) => c.id);
+
+  const [allMembers, unreadRows] = await Promise.all([
     prisma.conversationMember.findMany({
-      where: { conversationId: { in: conversationIds }, isActive: true },
+      where: { conversationId: { in: pageConvIds }, isActive: true },
       include: {
-        user: { select: { id: true, fullName: true, email: true, profilePic: true } },
+        user: { select: { id: true, fullName: true, username: true, email: true, profilePic: true } },
       },
     }),
+    prisma.$queryRaw`
+      SELECT m.conversation_id AS "conversationId", COUNT(*)::int AS "unreadCount"
+      FROM messages m
+      INNER JOIN conversation_members cm
+        ON cm.conversation_id = m.conversation_id
+        AND cm.user_id = ${userId}::uuid
+        AND cm.is_active = true
+      WHERE m.conversation_id IN (${Prisma.join(pageConvIds.map((id) => Prisma.sql`${id}::uuid`))})
+        AND m.sender_id <> ${userId}::uuid
+        AND m.deleted_at IS NULL
+        AND NOT (${userId} = ANY(m.deleted_for_user_ids))
+        AND NOT EXISTS (
+          SELECT 1 FROM message_deletions md
+          WHERE md.message_id = m.id AND md.user_id = ${userId}::uuid
+        )
+        AND m.created_at > COALESCE(cm.last_read_at, '1970-01-01T00:00:00Z'::timestamptz)
+      GROUP BY m.conversation_id
+    `,
   ]);
 
   const membersByConvId = new Map();
@@ -257,21 +299,16 @@ export async function getUserConversations(userId) {
     membersByConvId.get(member.conversationId).push(member);
   }
 
-  return Promise.all(
-    conversations.map(async (conv) => {
-      const myMembership = membershipByConvId.get(conv.id);
-      const unreadCount = await prisma.message.count({
-        where: {
-          conversationId: conv.id,
-          senderId: { not: userId },
-          deletedAt: null,
-          NOT: { deletedForUserIds: { has: userId } },
-          createdAt: { gt: myMembership?.lastReadAt || new Date(0) },
-        },
-      });
+  const unreadByConvId = new Map(
+    (unreadRows || []).map((r) => [String(r.conversationId), Number(r.unreadCount) || 0]),
+  );
 
-      return formatConversation(conv, membersByConvId.get(conv.id) || [], unreadCount);
-    }),
+  return conversations.map((conv) =>
+    formatConversation(
+      conv,
+      membersByConvId.get(conv.id) || [],
+      unreadByConvId.get(String(conv.id)) || 0,
+    ),
   );
 }
 

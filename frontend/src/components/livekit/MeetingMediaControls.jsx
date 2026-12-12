@@ -97,78 +97,82 @@ export function MeetingMediaControls({
   };
 
   return (
-    <footer className="flex flex-wrap items-center justify-center gap-2.5 border-t border-white/10 bg-zinc-900/95 px-3 py-3 sm:gap-3">
-      <Button
-        variant={isMicrophoneEnabled ? "secondary" : "danger"}
-        isIconOnly
-        isDisabled={!canMic}
-        aria-label={isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone"}
-        onPress={toggleMic}
-        className="size-11 rounded-full sm:size-12"
-      >
-        {isMicrophoneEnabled ? <MicIcon className="size-5" /> : <MicOffIcon className="size-5" />}
-      </Button>
+    <footer className="pointer-events-none absolute inset-x-0 bottom-6 z-20 flex justify-center px-3">
+      <div className="nexus-dock pointer-events-auto flex flex-wrap items-center justify-center gap-2 px-3 py-2">
+        <Button
+          variant={isMicrophoneEnabled ? "secondary" : "danger"}
+          isIconOnly
+          isDisabled={!canMic}
+          aria-label={isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone"}
+          onPress={toggleMic}
+          className="size-10 rounded-[8px] transition-colors duration-150 sm:size-11"
+        >
+          {isMicrophoneEnabled ? <MicIcon className="size-5" /> : <MicOffIcon className="size-5" />}
+        </Button>
 
-      <Button
-        variant={isCameraEnabled ? "secondary" : "danger"}
-        isIconOnly
-        isDisabled={!canCam}
-        aria-label={isCameraEnabled ? "Turn off camera" : "Turn on camera"}
-        onPress={toggleCamera}
-        className="size-11 rounded-full sm:size-12"
-      >
-        {isCameraEnabled ? <VideoIcon className="size-5" /> : <VideoOffIcon className="size-5" />}
-      </Button>
+        <Button
+          variant={isCameraEnabled ? "secondary" : "danger"}
+          isIconOnly
+          isDisabled={!canCam}
+          aria-label={isCameraEnabled ? "Turn off camera" : "Turn on camera"}
+          onPress={toggleCamera}
+          className="size-10 rounded-[8px] transition-colors duration-150 sm:size-11"
+        >
+          {isCameraEnabled ? <VideoIcon className="size-5" /> : <VideoOffIcon className="size-5" />}
+        </Button>
 
-      <Button
-        variant={isScreenShareEnabled ? "primary" : "secondary"}
-        isIconOnly
-        isDisabled={!canShare && !isScreenShareEnabled}
-        aria-label={isScreenShareEnabled ? "Stop screen share" : "Share screen"}
-        onPress={toggleScreenShare}
-        className="size-11 rounded-full sm:size-12"
-      >
-        {isScreenShareEnabled ? (
-          <MonitorOffIcon className="size-5" />
-        ) : (
-          <MonitorUpIcon className="size-5" />
-        )}
-      </Button>
+        <Button
+          variant={isScreenShareEnabled ? "primary" : "secondary"}
+          isIconOnly
+          isDisabled={!canShare && !isScreenShareEnabled}
+          aria-label={isScreenShareEnabled ? "Stop screen share" : "Share screen"}
+          onPress={toggleScreenShare}
+          className="size-10 rounded-[8px] transition-colors duration-150 sm:size-11"
+        >
+          {isScreenShareEnabled ? (
+            <MonitorOffIcon className="size-5" />
+          ) : (
+            <MonitorUpIcon className="size-5" />
+          )}
+        </Button>
 
-      <Button
-        variant={activeSidebar === "chat" ? "primary" : "secondary"}
-        isIconOnly
-        aria-label="Toggle meeting chat"
-        onPress={() => setActiveSidebar("chat")}
-        className="relative size-11 rounded-full sm:size-12"
-      >
-        <MessageSquareIcon className="size-5" />
-        {unreadChatCount > 0 ? (
-          <span className="absolute -right-0.5 -top-0.5 flex size-4 items-center justify-center rounded-full bg-danger text-[10px] font-bold text-white">
-            {unreadChatCount > 9 ? "9+" : unreadChatCount}
-          </span>
-        ) : null}
-      </Button>
+        <div className="mx-0.5 h-6 w-px bg-[var(--border-subtle)]" aria-hidden />
 
-      <Button
-        variant={activeSidebar === "participants" ? "primary" : "secondary"}
-        isIconOnly
-        aria-label="Toggle participants and host controls"
-        onPress={() => setActiveSidebar("participants")}
-        className="size-11 rounded-full sm:size-12"
-      >
-        <UsersIcon className="size-5" />
-      </Button>
+        <Button
+          variant={activeSidebar === "chat" ? "primary" : "secondary"}
+          isIconOnly
+          aria-label="Toggle meeting chat"
+          onPress={() => setActiveSidebar("chat")}
+          className="relative size-10 rounded-[8px] transition-colors duration-150 sm:size-11"
+        >
+          <MessageSquareIcon className="size-5" />
+          {unreadChatCount > 0 ? (
+            <span className="absolute -right-1 -top-1 flex size-4 items-center justify-center rounded-full bg-[var(--status-live)] text-[10px] font-bold text-white">
+              {unreadChatCount > 9 ? "9+" : unreadChatCount}
+            </span>
+          ) : null}
+        </Button>
 
-      <Button
-        variant="danger"
-        isIconOnly
-        aria-label="Leave meeting"
-        onPress={onRequestLeave}
-        className="size-11 rounded-full sm:size-12"
-      >
-        <PhoneOffIcon className="size-5" />
-      </Button>
+        <Button
+          variant={activeSidebar === "participants" ? "primary" : "secondary"}
+          isIconOnly
+          aria-label="Toggle participants and host controls"
+          onPress={() => setActiveSidebar("participants")}
+          className="size-10 rounded-[8px] transition-colors duration-150 sm:size-11"
+        >
+          <UsersIcon className="size-5" />
+        </Button>
+
+        <Button
+          variant="danger"
+          isIconOnly
+          aria-label="Leave meeting"
+          onPress={onRequestLeave}
+          className="size-10 rounded-[8px] bg-[var(--status-live)] text-white transition-colors duration-150 sm:size-11"
+        >
+          <PhoneOffIcon className="size-5" />
+        </Button>
+      </div>
     </footer>
   );
 }

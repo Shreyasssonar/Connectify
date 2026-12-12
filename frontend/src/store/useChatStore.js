@@ -132,6 +132,32 @@ export const useChatStore = create((set, get) => ({
         }
       },
 
+      deleteConversation: async (conversationId) => {
+        if (!conversationId) return false;
+        try {
+          await axiosInstance.delete(`/conversations/${conversationId}`);
+          set((state) => {
+            const isCurrent = String(state.activeConversationId) === String(conversationId);
+            return {
+              conversations: state.conversations.filter(
+                (c) => String(c._id) !== String(conversationId),
+              ),
+              activeConversationId: isCurrent ? null : state.activeConversationId,
+              messages: isCurrent ? [] : state.messages,
+              pinnedMessages: isCurrent ? [] : state.pinnedMessages,
+              replyingTo: isCurrent ? null : state.replyingTo,
+              editingMessage: isCurrent ? null : state.editingMessage,
+              isGroupInfoOpen: isCurrent ? false : state.isGroupInfoOpen,
+            };
+          });
+          toast.success("Conversation removed from your chat list");
+          return true;
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Failed to delete conversation");
+          return false;
+        }
+      },
+
       getMessages: async (conversationId) => {
         if (!conversationId) return;
         set({ isMessagesLoading: true });
@@ -187,7 +213,7 @@ export const useChatStore = create((set, get) => ({
         }
       },
 
-      sendMessage: async (messageData) => {
+      sendMessage: async (messageData, options = {}) => {
         const { activeConversationId, messages, replyingTo } = get();
         if (!activeConversationId) return false;
 
@@ -203,10 +229,17 @@ export const useChatStore = create((set, get) => ({
             }
           }
 
+          const config = {
+            ...(socketId ? { headers: { "x-socket-id": socketId } } : {}),
+            ...(typeof options.onUploadProgress === "function"
+              ? { onUploadProgress: options.onUploadProgress }
+              : {}),
+          };
+
           const res = await axiosInstance.post(
             `/conversations/${activeConversationId}/messages`,
             payload,
-            socketId ? { headers: { "x-socket-id": socketId } } : undefined,
+            Object.keys(config).length > 0 ? config : undefined,
           );
           const createdMessage = res.data;
           const alreadyExists = messages.some(
@@ -270,6 +303,9 @@ export const useChatStore = create((set, get) => ({
                           text: "",
                           image: undefined,
                           video: undefined,
+                          audio: undefined,
+                          fileUrl: undefined,
+                          fileName: undefined,
                           reactions: [],
                           deletedAt: data.deletedAt || new Date().toISOString(),
                         }
@@ -494,6 +530,9 @@ export const useChatStore = create((set, get) => ({
                           text: "",
                           image: undefined,
                           video: undefined,
+                          audio: undefined,
+                          fileUrl: undefined,
+                          fileName: undefined,
                           reactions: [],
                           deletedAt: payload.deletedAt || new Date().toISOString(),
                         }
@@ -805,6 +844,7 @@ export const useChatStore = create((set, get) => ({
           "group:invitation-created",
           "group:join-request-created",
           "group:join-request-updated",
+          "conversation:deleted",
         ];
         groupEvents.forEach((ev) => socket.off(ev));
 
@@ -901,6 +941,21 @@ export const useChatStore = create((set, get) => ({
             ),
           }));
         });
+
+        socket.on("conversation:deleted", (payload) => {
+          const deletedId = payload?.conversationId;
+          if (!deletedId) return;
+          set((state) => {
+            const isCurrent = String(state.activeConversationId) === String(deletedId);
+            return {
+              conversations: state.conversations.filter(
+                (c) => String(c._id) !== String(deletedId),
+              ),
+              activeConversationId: isCurrent ? null : state.activeConversationId,
+              messages: isCurrent ? [] : state.messages,
+            };
+          });
+        });
       },
 
       unsubscribeFromGroupEvents: () => {
@@ -917,6 +972,7 @@ export const useChatStore = create((set, get) => ({
           "group:invitation-created",
           "group:join-request-created",
           "group:join-request-updated",
+          "conversation:deleted",
         ].forEach((ev) => socket.off(ev));
       },
 
@@ -932,15 +988,23 @@ export const useChatStore = create((set, get) => ({
         return get().sendMessage({ text: messageText });
       },
 
-      sendMediaMessage: async ({ conversationId, file }) => {
+      sendMediaMessage: async ({
+        conversationId,
+        file,
+        audioDuration = null,
+        onUploadProgress = null,
+      }) => {
         if (!conversationId || !file) return false;
 
         const formData = new FormData();
         formData.append("media", file);
+        if (typeof audioDuration === "number" && Number.isFinite(audioDuration)) {
+          formData.append("audioDuration", String(Math.max(0, Math.round(audioDuration))));
+        }
 
         set({ isSendingMedia: true });
         try {
-          return await get().sendMessage(formData);
+          return await get().sendMessage(formData, { onUploadProgress });
         } finally {
           set({ isSendingMedia: false });
         }

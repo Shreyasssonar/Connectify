@@ -12,6 +12,27 @@ export function getInitials(name) {
     .join("");
 }
 
+export function deriveContactsFromConversations(conversations, authUserId) {
+  const map = new Map();
+  for (const conv of conversations || []) {
+    if (!conv || !Array.isArray(conv.members)) continue;
+    for (const member of conv.members) {
+      const id = String(member?._id || member?.id || "");
+      if (!id || id === String(authUserId)) continue;
+      if (!map.has(id)) {
+        map.set(id, {
+          _id: id,
+          fullName: member.fullName || "User",
+          email: member.email || "",
+          username: member.username || "",
+          profilePic: member.profilePic || "",
+        });
+      }
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => a.fullName.localeCompare(b.fullName));
+}
+
 export function getConversationDisplay(conversation, authUser, onlineUsers) {
   if (!conversation) return null;
 
@@ -85,6 +106,14 @@ function mapConversationToViewModel({
       createdAt: message.createdAt,
       imageUrl: message.image,
       videoUrl: message.video,
+      audioUrl: message.audio || null,
+      audioMimeType: message.audioMimeType || null,
+      audioSize: message.audioSize ?? null,
+      audioDuration: message.audioDuration ?? null,
+      fileUrl: message.fileUrl || null,
+      fileName: message.fileName || null,
+      fileMimeType: message.fileMimeType || null,
+      fileSize: message.fileSize ?? null,
       status: message.status || "SENT",
       readBy: Array.isArray(message.readBy) ? message.readBy : [],
       reactions: Array.isArray(message.reactions) ? message.reactions : [],
@@ -92,7 +121,9 @@ function mapConversationToViewModel({
         ? {
             id: replyTarget._id,
             text: replyTarget.deletedAt ? "This message was deleted" : replyTarget.text || "",
-            hasMedia: Boolean(replyTarget.image || replyTarget.video),
+            hasMedia: Boolean(
+              replyTarget.image || replyTarget.video || replyTarget.audio || replyTarget.fileUrl,
+            ),
             senderName: memberNameById.get(String(replyTarget.senderId)) || "User",
             isDeleted: Boolean(replyTarget.deletedAt),
           }

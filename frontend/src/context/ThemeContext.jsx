@@ -59,7 +59,7 @@ export function ThemeProvider({ children }) {
       );
     } else {
       setAppThemeState((prev) =>
-        prev === "obsidian-glass" ? "obsidian-glass" : "midnight-aurora",
+        prev === "obsidian-glass" || prev === "midnight-aurora" ? prev : "nexus-dark",
       );
     }
   };

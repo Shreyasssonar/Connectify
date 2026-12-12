@@ -3,6 +3,30 @@ import toast from "react-hot-toast";
 import { axiosInstance } from "../lib/axios.js";
 import { useAuthStore } from "./useAuthStore.js";
 
+export function dedupeMeetingsById(list = []) {
+  const seen = new Set();
+  const result = [];
+  for (const item of list) {
+    const id = item?._id || item?.id;
+    if (!id) continue;
+    const key = String(id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(item);
+  }
+  return result;
+}
+
+export function upsertMeetingInList(list = [], meeting) {
+  if (!meeting?._id) return list;
+  const targetId = String(meeting._id);
+  const exists = list.some((m) => String(m._id) === targetId);
+  const next = exists
+    ? list.map((m) => (String(m._id) === targetId ? meeting : m))
+    : [meeting, ...list];
+  return dedupeMeetingsById(next);
+}
+
 export const useMeetingStore = create((set, get) => ({
   meetings: [],
   activeMeeting: null,
@@ -31,10 +55,12 @@ export const useMeetingStore = create((set, get) => ({
     set({ isMeetingsLoading: true, activeFilter: filter });
     try {
       const res = await axiosInstance.get(`/meetings?filter=${filter}&page=${page}&limit=20`);
-      set({
-        meetings: res.data?.meetings || [],
+      const incoming = res.data?.meetings || [];
+      set((state) => ({
+        meetings:
+          page > 1 ? dedupeMeetingsById([...state.meetings, ...incoming]) : dedupeMeetingsById(incoming),
         pagination: res.data?.pagination || { page: 1, limit: 20, total: 0, hasMore: false },
-      });
+      }));
     } catch (error) {
       toast.error(error.response?.data?.message || "Failed to load meetings");
     } finally {
@@ -68,7 +94,7 @@ export const useMeetingStore = create((set, get) => ({
       const res = await axiosInstance.post("/meetings/instant", payload);
       const meeting = res.data;
       set((state) => ({
-        meetings: [meeting, ...state.meetings.filter((m) => String(m._id) !== String(meeting._id))],
+        meetings: upsertMeetingInList(state.meetings, meeting),
         activeMeeting: meeting,
         isInstantModalOpen: false,
       }));
@@ -88,7 +114,7 @@ export const useMeetingStore = create((set, get) => ({
       const res = await axiosInstance.post("/meetings", payload);
       const meeting = res.data;
       set((state) => ({
-        meetings: [meeting, ...state.meetings],
+        meetings: upsertMeetingInList(state.meetings, meeting),
         isScheduleModalOpen: false,
         editingMeeting: null,
       }));
@@ -273,18 +299,13 @@ export const useMeetingStore = create((set, get) => ({
 
     const upsertMeeting = (meeting) => {
       if (!meeting?._id) return;
-      set((state) => {
-        const exists = state.meetings.some((m) => String(m._id) === String(meeting._id));
-        return {
-          meetings: exists
-            ? state.meetings.map((m) => (String(m._id) === String(meeting._id) ? meeting : m))
-            : [meeting, ...state.meetings],
-          activeMeeting:
-            String(state.activeMeeting?._id) === String(meeting._id)
-              ? meeting
-              : state.activeMeeting,
-        };
-      });
+      set((state) => ({
+        meetings: upsertMeetingInList(state.meetings, meeting),
+        activeMeeting:
+          String(state.activeMeeting?._id) === String(meeting._id)
+            ? meeting
+            : state.activeMeeting,
+      }));
     };
 
     socket.on("meeting:created", upsertMeeting);

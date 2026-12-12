@@ -9,6 +9,9 @@ const MESSAGE_INCLUDE = {
       text: true,
       image: true,
       video: true,
+      audio: true,
+      fileUrl: true,
+      fileName: true,
       messageType: true,
       senderId: true,
       deletedAt: true,
@@ -23,6 +26,7 @@ export async function getPaginatedMessages(conversationId, userId, { page = 1, l
   const where = {
     conversationId,
     NOT: { deletedForUserIds: { has: userId } },
+    deletions: { none: { userId } },
   };
 
   const [total, rawMessages] = await Promise.all([
@@ -54,6 +58,14 @@ export async function createMessage({
   text,
   image,
   video,
+  audio,
+  audioMimeType = null,
+  audioSize = null,
+  audioDuration = null,
+  fileUrl = null,
+  fileName = null,
+  fileMimeType = null,
+  fileSize = null,
   messageType = "TEXT",
   replyToId = null,
   deliveredUserIds = [],
@@ -71,6 +83,14 @@ export async function createMessage({
         text: text || null,
         image: image || null,
         video: video || null,
+        audio: audio || null,
+        audioMimeType: audio ? audioMimeType || null : null,
+        audioSize: audio && typeof audioSize === "number" ? audioSize : null,
+        audioDuration: audio && typeof audioDuration === "number" ? audioDuration : null,
+        fileUrl: fileUrl || null,
+        fileName: fileUrl ? fileName || null : null,
+        fileMimeType: fileUrl ? fileMimeType || null : null,
+        fileSize: fileUrl && typeof fileSize === "number" ? fileSize : null,
         messageType,
         systemData: systemData || undefined,
         status,
@@ -93,12 +113,25 @@ export async function createMessage({
               },
             }
           : {}),
-        ...(image || video
+        ...(image || video || audio || fileUrl
           ? {
               attachments: {
                 create: {
-                  url: image || video,
-                  mimeType: video ? "video/*" : "image/*",
+                  url: image || video || audio || fileUrl,
+                  mimeType: fileUrl
+                    ? fileMimeType || "application/octet-stream"
+                    : audio
+                      ? audioMimeType || "audio/webm"
+                      : video
+                        ? "video/*"
+                        : "image/*",
+                  fileName: fileName || "",
+                  fileSize:
+                    typeof fileSize === "number"
+                      ? fileSize
+                      : typeof audioSize === "number"
+                        ? audioSize
+                        : 0,
                 },
               },
             }
@@ -131,6 +164,7 @@ export async function markMessagesRead(conversationId, userId) {
       senderId: { not: userId },
       deletedAt: null,
       NOT: { deletedForUserIds: { has: userId } },
+      deletions: { none: { userId } },
       receipts: {
         none: { userId, readAt: { not: null } },
       },
@@ -304,6 +338,7 @@ export async function searchConversationMessages({
     conversationId: { in: allowedConversationIds },
     deletedAt: null,
     NOT: { deletedForUserIds: { has: userId } },
+    deletions: { none: { userId } },
     text: { contains: queryText, mode: "insensitive" },
   };
 

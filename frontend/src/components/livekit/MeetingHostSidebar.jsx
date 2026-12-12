@@ -38,8 +38,8 @@ export function MeetingHostSidebar({
   };
 
   return (
-    <aside className="fixed inset-y-0 right-0 z-30 flex w-full max-w-xs flex-col border-l border-white/10 bg-zinc-900 text-white shadow-2xl sm:static sm:w-84">
-      <div className="flex items-center justify-between border-b border-white/10 px-3 py-2.5">
+    <aside className="fixed inset-y-0 right-0 z-30 flex w-full max-w-xs flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-sidebar)] text-[var(--text-primary)] shadow-2xl sm:static sm:w-[320px]">
+      <div className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-4">
         <h2 className="text-sm font-semibold">Participants ({participants.length})</h2>
         <Button
           variant="ghost"

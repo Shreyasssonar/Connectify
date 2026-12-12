@@ -3,6 +3,8 @@ import { hasImageKitConfig, uploadChatMedia } from "../lib/imagekit.js";
 import { getUserRoom, io, presenceManager } from "../lib/socket.js";
 import { canSendMessagesInGroup } from "../lib/groupPermissions.js";
 import { isValidId } from "../lib/id.js";
+import { SlidingWindowRateLimiter } from "../lib/socketAuth.js";
+import { validateUploadFile } from "../middleware/upload.middleware.js";
 import { isBidirectionallyBlocked } from "../services/user.service.js";
 import {
   findOrCreateDirectConversation,
@@ -17,6 +19,8 @@ import {
   getPaginatedMessages,
   markMessagesRead,
 } from "../services/message.service.js";
+
+const uploadRateLimiter = new SlidingWindowRateLimiter({ maxRequests: 20, windowMs: 60_000 });
 
 export {
   findOrCreateDirectConversation,
@@ -55,7 +59,9 @@ export async function markMessagesReadForUser(conversationId, userId) {
 
 export async function getConversations(req, res) {
   try {
-    const formatted = await getUserConversations(String(req.user._id));
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 50));
+    const formatted = await getUserConversations(String(req.user._id), { page, limit });
     return res.status(200).json(formatted);
   } catch (error) {
     console.error("Error in getConversations:", error.message);
@@ -122,6 +128,37 @@ export async function getConversationById(req, res) {
   }
 }
 
+export async function deleteConversationForUser(req, res) {
+  try {
+    const { conversationId } = req.params;
+    const userId = String(req.user._id);
+
+    const { errorStatus, errorMessage } = await requireActiveMembership(conversationId, userId);
+    if (errorStatus) {
+      return res.status(errorStatus).json({ message: errorMessage });
+    }
+
+    await prisma.conversationMember.update({
+      where: {
+        conversationId_userId: { conversationId, userId },
+      },
+      data: { isArchived: true },
+    });
+
+    io.to(getUserRoom(userId)).emit("conversation:deleted", {
+      conversationId: String(conversationId),
+    });
+
+    return res.status(200).json({
+      conversationId: String(conversationId),
+      archived: true,
+    });
+  } catch (error) {
+    console.error("Error in deleteConversationForUser:", error.message);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+}
+
 export async function getConversationMessages(req, res) {
   try {
     const { conversationId } = req.params;
@@ -184,24 +221,56 @@ export async function sendConversationMessage(req, res) {
 
     let imageUrl;
     let videoUrl;
+    let audioUrl;
+    let audioMimeType = null;
+    let audioSize = null;
+    let audioDuration = null;
+    let fileUrl;
+    let fileName = null;
+    let fileMimeType = null;
+    let fileSize = null;
     let messageType = "TEXT";
 
     if (req.file) {
+      if (!uploadRateLimiter.isAllowed(senderId)) {
+        return res.status(429).json({ message: "Too many media uploads. Please wait a moment." });
+      }
+
+      const validation = validateUploadFile(req.file);
+      if (!validation.valid) {
+        return res.status(400).json({ message: validation.error });
+      }
+
       if (!hasImageKitConfig()) {
         return res.status(500).json({ message: "Media upload is not configured" });
       }
 
       const url = await uploadChatMedia(req.file);
-      if (req.file.mimetype.startsWith("video/")) {
+      if (validation.category === "VIDEO") {
         videoUrl = url;
         messageType = "VIDEO";
+      } else if (validation.category === "AUDIO") {
+        audioUrl = url;
+        audioMimeType = validation.mimeType;
+        audioSize = validation.fileSize;
+        const parsedDuration = Number.parseInt(req.body?.audioDuration, 10);
+        audioDuration = Number.isFinite(parsedDuration)
+          ? Math.max(0, Math.min(3600, parsedDuration))
+          : null;
+        messageType = "AUDIO";
+      } else if (validation.category === "FILE") {
+        fileUrl = url;
+        fileName = validation.safeFileName;
+        fileMimeType = validation.mimeType;
+        fileSize = validation.fileSize;
+        messageType = "FILE";
       } else {
         imageUrl = url;
         messageType = "IMAGE";
       }
     }
 
-    if (!rawText && !imageUrl && !videoUrl) {
+    if (!rawText && !imageUrl && !videoUrl && !audioUrl && !fileUrl) {
       return res.status(400).json({ message: "Message text or media is required" });
     }
 
@@ -216,9 +285,23 @@ export async function sendConversationMessage(req, res) {
       text: rawText || undefined,
       image: imageUrl,
       video: videoUrl,
+      audio: audioUrl,
+      audioMimeType,
+      audioSize,
+      audioDuration,
+      fileUrl,
+      fileName,
+      fileMimeType,
+      fileSize,
       messageType,
       replyToId: replyToId || null,
       deliveredUserIds,
+    });
+
+    // Resurface conversation for any active member who had previously hidden/archived it
+    await prisma.conversationMember.updateMany({
+      where: { conversationId, isActive: true, isArchived: true },
+      data: { isArchived: false },
     });
 
     const memberRooms = activeMemberIds.map((id) => getUserRoom(id));

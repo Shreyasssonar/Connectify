@@ -60,15 +60,16 @@ export function RightInfoPanel({ isOpen, onClose }) {
   }
 
   return (
-    <aside className="ca-glass-panel ca-scroll flex h-full w-full shrink-0 flex-col overflow-y-auto border-l border-[var(--ca-glass-border)] lg:w-78">
-      <div className="flex items-center justify-between border-b border-[var(--ca-glass-border)] px-4 py-3">
-        <h3 className="text-sm font-semibold text-[var(--ca-text-primary)]">Contact Info</h3>
+    <aside className="ca-scroll fixed inset-0 z-30 flex h-full w-full shrink-0 flex-col overflow-y-auto border-l border-[var(--border-subtle)] bg-[var(--bg-sidebar)] lg:static lg:w-[320px]">
+      <div className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-4">
+        <h3 className="text-sm font-semibold text-[var(--text-primary)]">Contextual Workspace</h3>
         <Button
           variant="ghost"
           size="sm"
           isIconOnly
           aria-label="Close contact info"
           onPress={onClose}
+          className="rounded-[8px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
         >
           <XIcon className="size-4" />
         </Button>

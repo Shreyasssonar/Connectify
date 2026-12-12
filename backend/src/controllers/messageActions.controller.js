@@ -18,7 +18,7 @@ import {
   unpinMessageInConversation,
 } from "../services/message.service.js";
 
-const DEFAULT_DELETE_WINDOW_MS = 15 * 60 * 1000;
+const DEFAULT_DELETE_WINDOW_MS = 5 * 60 * 1000;
 
 function getDeleteWindowMs() {
   const parsed = Number.parseInt(process.env.MESSAGE_DELETE_WINDOW_MS || "", 10);
@@ -67,6 +67,7 @@ export async function reactToMessage(req, res) {
         id: messageId,
         conversationId,
         NOT: { deletedForUserIds: { has: userId } },
+        deletions: { none: { userId } },
       },
       select: { id: true, deletedAt: true },
     });
@@ -188,7 +189,7 @@ export async function deleteMessage(req, res) {
     const userId = String(req.user._id);
     const scope = req.query.scope === "me" ? "me" : "everyone";
 
-    const { membership, errorStatus, errorMessage } = await requireActiveMembership(
+    const { errorStatus, errorMessage } = await requireActiveMembership(
       conversationId,
       userId,
     );
@@ -208,12 +209,13 @@ export async function deleteMessage(req, res) {
     }
 
     if (scope === "me") {
-      if (!(message.deletedForUserIds || []).includes(userId)) {
-        await prisma.message.update({
-          where: { id: messageId },
-          data: { deletedForUserIds: { push: userId } },
-        });
-      }
+      await prisma.messageDeletion.upsert({
+        where: {
+          messageId_userId: { messageId, userId },
+        },
+        update: {},
+        create: { messageId, userId },
+      });
 
       const payload = {
         conversationId: String(conversationId),
@@ -225,37 +227,71 @@ export async function deleteMessage(req, res) {
     }
 
     const isSender = String(message.senderId) === userId;
-    const isAdmin = membership.role === "OWNER" || membership.role === "ADMIN";
-
-    if (!isSender && !isAdmin) {
-      return res.status(403).json({ message: "Not authorized to delete this message for everyone" });
+    if (!isSender) {
+      return res.status(403).json({
+        message: "Only the original sender can delete this message for everyone",
+      });
     }
 
-    if (isSender && !isAdmin) {
-      const ageMs = Date.now() - new Date(message.createdAt).getTime();
-      if (ageMs > getDeleteWindowMs()) {
-        return res.status(403).json({
-          message: "Time limit exceeded for deleting this message for everyone",
-        });
-      }
+    const windowMs = getDeleteWindowMs();
+    const ageMs = Date.now() - new Date(message.createdAt).getTime();
+    if (ageMs > windowMs) {
+      return res.status(403).json({
+        message: "Delete for everyone is only available within 5 minutes of sending",
+      });
     }
 
     let deletedAt = message.deletedAt;
     if (!deletedAt) {
-      deletedAt = new Date();
-      await prisma.$transaction([
-        prisma.message.update({
-          where: { id: messageId },
+      const now = new Date();
+      const cutoff = new Date(now.getTime() - windowMs);
+      const updated = await prisma.$transaction(async (tx) => {
+        const resUpdate = await tx.message.updateMany({
+          where: {
+            id: messageId,
+            conversationId,
+            senderId: userId,
+            deletedAt: null,
+            createdAt: { gte: cutoff },
+          },
           data: {
-            deletedAt,
+            deletedAt: now,
             deletedById: userId,
             text: "",
             image: null,
             video: null,
+            audio: null,
+            audioMimeType: null,
+            audioSize: null,
+            audioDuration: null,
+            fileUrl: null,
+            fileName: null,
+            fileMimeType: null,
+            fileSize: null,
           },
-        }),
-        prisma.messageReaction.deleteMany({ where: { messageId } }),
-      ]);
+        });
+        if (resUpdate.count > 0) {
+          await tx.messageReaction.deleteMany({ where: { messageId } });
+          await tx.messageAttachment.deleteMany({ where: { messageId } });
+        }
+        return resUpdate.count;
+      });
+
+      if (updated === 0) {
+        const latest = await prisma.message.findUnique({
+          where: { id: messageId },
+          select: { deletedAt: true },
+        });
+        if (latest?.deletedAt) {
+          deletedAt = latest.deletedAt;
+        } else {
+          return res.status(403).json({
+            message: "Delete for everyone is only available within 5 minutes of sending",
+          });
+        }
+      } else {
+        deletedAt = now;
+      }
     }
 
     const payload = {

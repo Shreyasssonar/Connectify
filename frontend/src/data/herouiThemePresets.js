@@ -1,8 +1,21 @@
 export const APP_THEMES = [
   {
+    id: "nexus-dark",
+    name: "Nexus Dark",
+    subtitle: "Default • Layered dark architecture",
+    mode: "dark",
+    preview: {
+      bg: "#121316",
+      surface: "#272A32",
+      accent: "#6366F1",
+      secondary: "#A855F7",
+      text: "#F3F4F6",
+    },
+  },
+  {
     id: "midnight-aurora",
     name: "Midnight Aurora",
-    subtitle: "Default • Deep emerald glass",
+    subtitle: "Deep emerald glass",
     mode: "dark",
     preview: {
       bg: "#061B16",
@@ -53,7 +66,7 @@ export const APP_THEMES = [
   },
 ];
 
-export const DEFAULT_APP_THEME_ID = "midnight-aurora";
+export const DEFAULT_APP_THEME_ID = "nexus-dark";
 
 /** HeroUI-style accent presets (Theme Builder palette). IDs match `data-theme-preset` in CSS. */
 export const HERO_UI_THEME_PRESETS = [

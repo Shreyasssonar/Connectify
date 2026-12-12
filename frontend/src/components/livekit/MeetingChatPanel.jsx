@@ -62,17 +62,18 @@ export function MeetingChatPanel({
   };
 
   return (
-    <aside className="fixed inset-y-0 right-0 z-30 flex w-full max-w-xs flex-col border-l border-white/10 bg-zinc-900 text-white shadow-2xl sm:static sm:w-80">
-      <div className="flex items-center justify-between border-b border-white/10 px-3 py-2.5">
-        <h2 className="text-sm font-semibold">Meeting Chat</h2>
+    <aside className="fixed inset-y-0 right-0 z-30 flex w-full max-w-xs flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-sidebar)] text-[var(--text-primary)] shadow-2xl sm:static sm:w-[320px]">
+      <div className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-4">
+        <h2 className="text-sm font-semibold">Contextual Workspace • Chat</h2>
         <Button
           variant="ghost"
           size="sm"
           isIconOnly
           aria-label="Close chat"
           onPress={() => setActiveSidebar(null)}
+          className="rounded-[8px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
         >
-          <XIcon className="size-4 text-zinc-300" />
+          <XIcon className="size-4" />
         </Button>
       </div>
 

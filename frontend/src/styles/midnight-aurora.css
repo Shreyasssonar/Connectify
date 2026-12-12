@@ -1,57 +1,99 @@
-/* Connectify — Midnight Aurora Glassmorphism Design System & Multi-Theme Tokens */
+/* NEXUS — Master Design & Layout System Tokens + Multi-Theme Support */
 
 :root {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Inter", "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Default: Midnight Aurora */
-  --ca-bg-main: #061b16;
-  --ca-bg-secondary: #09251e;
-  --ca-bg-deep: #0b211c;
-  --ca-bg-elevated: #12332b;
+  /* Default: Nexus Dark Layered Architecture */
+  --bg-app-shell: #121316;
+  --bg-sidebar: #181a1f;
+  --bg-canvas: #1e2026;
+  --bg-surface-elevated: #272a32;
+  --bg-surface-hover: #31353f;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-active: #6366f1;
+  --accent-primary: #6366f1;
+  --accent-ai-gradient: linear-gradient(135deg, #6366f1, #a855f7);
+  --status-live: #ef4444;
+  --status-online: #22c55e;
+  --text-primary: #f3f4f6;
+  --text-secondary: #9ca3af;
+  --text-muted: #6b7280;
 
-  --ca-glass-bg: rgba(20, 55, 45, 0.62);
-  --ca-glass-bg-strong: rgba(11, 33, 28, 0.84);
-  --ca-glass-border: rgba(190, 255, 230, 0.12);
-  --ca-glass-border-strong: rgba(190, 255, 230, 0.22);
-  --ca-glass-hover: rgba(35, 85, 70, 0.55);
+  /* Legacy --ca-* tokens bridged to Nexus tokens */
+  --ca-bg-main: var(--bg-app-shell);
+  --ca-bg-secondary: var(--bg-sidebar);
+  --ca-bg-deep: var(--bg-canvas);
+  --ca-bg-elevated: var(--bg-surface-elevated);
 
-  --ca-accent-primary: #6757f5;
-  --ca-accent-secondary: #8b5cf6;
-  --ca-accent-blue: #369cff;
-  --ca-accent-cyan: #22d3ee;
+  --ca-glass-bg: var(--bg-sidebar);
+  --ca-glass-bg-strong: var(--bg-surface-elevated);
+  --ca-glass-border: var(--border-subtle);
+  --ca-glass-border-strong: rgba(255, 255, 255, 0.14);
+  --ca-glass-hover: var(--bg-surface-hover);
 
-  --ca-text-primary: #f4f8f6;
-  --ca-text-secondary: #a8bbb3;
-  --ca-text-muted: #728a80;
+  --ca-accent-primary: var(--accent-primary);
+  --ca-accent-secondary: #a855f7;
+  --ca-accent-blue: #6366f1;
+  --ca-accent-cyan: #818cf8;
 
-  --ca-success: #22c55e;
+  --ca-text-primary: var(--text-primary);
+  --ca-text-secondary: var(--text-secondary);
+  --ca-text-muted: var(--text-muted);
+
+  --ca-success: var(--status-online);
   --ca-warning: #f59e0b;
-  --ca-danger: #ef4444;
+  --ca-danger: var(--status-live);
 
-  --ca-shadow-glass: 0 18px 44px -16px rgba(2, 12, 9, 0.65);
-  --ca-shadow-card: 0 8px 24px -8px rgba(2, 12, 9, 0.45);
-  --ca-aurora-glow-1: rgba(34, 211, 238, 0.12);
-  --ca-aurora-glow-2: rgba(103, 87, 245, 0.16);
-  --ca-aurora-glow-3: rgba(16, 185, 129, 0.14);
+  --ca-shadow-glass: none;
+  --ca-shadow-card: 0 4px 16px -4px rgba(0, 0, 0, 0.35);
+  --ca-aurora-glow-1: transparent;
+  --ca-aurora-glow-2: transparent;
+  --ca-aurora-glow-3: transparent;
 
   /* Bridge to HeroUI / Tailwind semantic tokens */
-  --background: var(--ca-bg-main);
-  --foreground: var(--ca-text-primary);
-  --surface: var(--ca-bg-elevated);
-  --surface-foreground: var(--ca-text-primary);
-  --muted: var(--ca-text-secondary);
-  --border: var(--ca-glass-border);
-  --default: var(--ca-glass-border);
-  --accent: var(--ca-accent-primary);
+  --background: var(--bg-canvas);
+  --foreground: var(--text-primary);
+  --surface: var(--bg-surface-elevated);
+  --surface-foreground: var(--text-primary);
+  --muted: var(--text-secondary);
+  --border: var(--border-subtle);
+  --default: var(--border-subtle);
+  --accent: var(--accent-primary);
   --accent-foreground: #ffffff;
-  --success: var(--ca-success);
+  --success: var(--status-online);
   --warning: var(--ca-warning);
-  --danger: var(--ca-danger);
+  --danger: var(--status-live);
+}
+
+/* 0. Nexus Dark (Default Layered Architecture) */
+html[data-app-theme="nexus-dark"] {
+  color-scheme: dark;
+  --bg-app-shell: #121316;
+  --bg-sidebar: #181a1f;
+  --bg-canvas: #1e2026;
+  --bg-surface-elevated: #272a32;
+  --bg-surface-hover: #31353f;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-active: #6366f1;
+  --accent-primary: #6366f1;
+  --accent-ai-gradient: linear-gradient(135deg, #6366f1, #a855f7);
+  --status-live: #ef4444;
+  --status-online: #22c55e;
+  --text-primary: #f3f4f6;
+  --text-secondary: #9ca3af;
+  --text-muted: #6b7280;
 }
 
 /* 1. Midnight Aurora (Explicit Dark Emerald Glass) */
 html[data-app-theme="midnight-aurora"] {
   color-scheme: dark;
+  --bg-app-shell: #061b16;
+  --bg-sidebar: #09251e;
+  --bg-canvas: #0b211c;
+  --bg-surface-elevated: #12332b;
+  --bg-surface-hover: rgba(35, 85, 70, 0.55);
+  --border-subtle: rgba(190, 255, 230, 0.12);
   --ca-bg-main: #061b16;
   --ca-bg-secondary: #09251e;
   --ca-bg-deep: #0b211c;
@@ -74,6 +116,15 @@ html[data-app-theme="midnight-aurora"] {
 /* 2. Arctic Minimal (Clean Light Glass) */
 html[data-app-theme="arctic-minimal"] {
   color-scheme: light;
+  --bg-app-shell: #eef2f6;
+  --bg-sidebar: #f8fafc;
+  --bg-canvas: #ffffff;
+  --bg-surface-elevated: #f1f5f9;
+  --bg-surface-hover: #e2e8f0;
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
   --ca-bg-main: #f3f7fa;
   --ca-bg-secondary: #eaf0f6;
   --ca-bg-deep: #ffffff;
@@ -96,6 +147,12 @@ html[data-app-theme="arctic-minimal"] {
 /* 3. Obsidian Glass (Dark Neutral Glass) */
 html[data-app-theme="obsidian-glass"] {
   color-scheme: dark;
+  --bg-app-shell: #09090b;
+  --bg-sidebar: #111114;
+  --bg-canvas: #141418;
+  --bg-surface-elevated: #1c1c22;
+  --bg-surface-hover: #272730;
+  --border-subtle: rgba(255, 255, 255, 0.1);
   --ca-bg-main: #09090b;
   --ca-bg-secondary: #111114;
   --ca-bg-deep: #141418;
@@ -118,6 +175,15 @@ html[data-app-theme="obsidian-glass"] {
 /* 4. Soft Lavender (Light Lavender Theme) */
 html[data-app-theme="soft-lavender"] {
   color-scheme: light;
+  --bg-app-shell: #ebe5ff;
+  --bg-sidebar: #f4f1ff;
+  --bg-canvas: #faf8ff;
+  --bg-surface-elevated: #ffffff;
+  --bg-surface-hover: #ede9fe;
+  --border-subtle: rgba(103, 87, 245, 0.14);
+  --text-primary: #1e1b4b;
+  --text-secondary: #4c4678;
+  --text-muted: #6d6898;
   --ca-bg-main: #f4f1ff;
   --ca-bg-secondary: #ebe5ff;
   --ca-bg-deep: #faf8ff;
@@ -139,95 +205,124 @@ html[data-app-theme="soft-lavender"] {
 
 body {
   font-family: var(--font-sans);
-  background-color: var(--ca-bg-main);
-  color: var(--ca-text-primary);
+  background-color: var(--bg-app-shell);
+  color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Subtle Aurora Ambient Backdrop */
+/* Nexus Utility Classes */
+.nexus-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.nexus-ai-badge {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.18), rgba(168, 85, 247, 0.18));
+  border: 1px solid rgba(168, 85, 247, 0.35);
+  color: var(--text-primary);
+}
+
+.nexus-ai-card {
+  background: var(--bg-surface-elevated);
+  border: 1px solid rgba(168, 85, 247, 0.3);
+  border-radius: 12px;
+}
+
+.nexus-dock {
+  background: rgba(39, 42, 50, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.55);
+}
+
+.nexus-nameplate {
+  background: rgba(18, 19, 22, 0.75);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.nexus-active-speaker {
+  border: 2px solid var(--border-active);
+  box-shadow: 0 0 16px rgba(99, 102, 241, 0.25);
+}
+
+/* Subtle Aurora Ambient Backdrop (falls back to clean #121316 in Nexus Dark) */
 .ca-aurora-canvas {
-  background-color: var(--ca-bg-main);
+  background-color: var(--bg-app-shell);
   background-image:
     radial-gradient(circle at 12% 14%, var(--ca-aurora-glow-3) 0%, transparent 42%),
     radial-gradient(circle at 86% 18%, var(--ca-aurora-glow-2) 0%, transparent 44%),
     radial-gradient(circle at 60% 88%, var(--ca-aurora-glow-1) 0%, transparent 46%);
 }
 
-/* Glass Surfaces */
+/* Layered Surface Panels */
 .ca-glass-panel {
   background: var(--ca-glass-bg);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
   border: 1px solid var(--ca-glass-border);
   box-shadow: var(--ca-shadow-glass);
 }
 
 .ca-glass-card {
-  background: var(--ca-glass-bg);
-  backdrop-filter: blur(14px) saturate(130%);
-  -webkit-backdrop-filter: blur(14px) saturate(130%);
-  border: 1px solid var(--ca-glass-border);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
   box-shadow: var(--ca-shadow-card);
-  border-radius: 18px;
+  border-radius: 12px;
 }
 
 .ca-glass-elevated {
   background: var(--ca-glass-bg-strong);
-  backdrop-filter: blur(20px) saturate(150%);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
   border: 1px solid var(--ca-glass-border-strong);
   box-shadow: var(--ca-shadow-glass);
 }
 
 .ca-glass-input {
-  background: var(--ca-bg-deep);
-  border: 1px solid var(--ca-glass-border);
-  color: var(--ca-text-primary);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
   transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
 }
 
 .ca-glass-input::placeholder {
-  color: var(--ca-text-muted);
+  color: var(--text-muted);
 }
 
 .ca-glass-input:focus,
 .ca-glass-input:focus-within {
   outline: none;
-  border-color: var(--ca-accent-primary);
-  box-shadow: 0 0 0 3px rgba(103, 87, 245, 0.2);
+  border-color: var(--border-active);
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.22);
 }
 
-/* Primary Violet-Blue Gradient CTA */
+/* Primary Indigo CTA */
 .ca-btn-gradient {
-  background: linear-gradient(135deg, var(--ca-accent-primary) 0%, var(--ca-accent-blue) 100%);
+  background: linear-gradient(135deg, #6366f1 0%, #7c3aed 100%);
   color: #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 8px 22px -6px rgba(103, 87, 245, 0.55);
-  transition: transform 150ms ease, filter 150ms ease, box-shadow 150ms ease;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  transition: transform 150ms ease, filter 150ms ease, background-color 150ms ease;
 }
 
 .ca-btn-gradient:hover:not(:disabled) {
-  filter: brightness(1.07);
-  box-shadow: 0 10px 26px -6px rgba(103, 87, 245, 0.7);
+  filter: brightness(1.08);
 }
 
 .ca-btn-gradient:active:not(:disabled) {
   transform: translateY(0.5px);
 }
 
-/* Outgoing message bubble gradient */
+/* Outgoing message bubble */
 .ca-bubble-outgoing {
-  background: linear-gradient(135deg, #6757f5 0%, #5b6cf9 55%, #369cff 100%);
+  background: #6366f1;
   color: #ffffff;
-  box-shadow: 0 8px 20px -8px rgba(103, 87, 245, 0.55);
 }
 
 /* Incoming message bubble */
 .ca-bubble-incoming {
-  background: var(--ca-bg-elevated);
-  border: 1px solid var(--ca-glass-border);
-  color: var(--ca-text-primary);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
 }
 
 /* Custom slim scrollbars */

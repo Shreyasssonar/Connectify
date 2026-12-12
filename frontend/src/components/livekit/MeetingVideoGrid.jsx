@@ -31,16 +31,16 @@ export function MeetingVideoGrid() {
       "Participant";
 
     return (
-      <div className="flex flex-1 flex-col gap-3 overflow-hidden p-3 lg:flex-row">
-        <div className="relative flex flex-1 items-center justify-center overflow-hidden rounded-2xl border border-accent/40 bg-black">
+      <div className="flex flex-1 flex-col gap-3 overflow-hidden p-4 pb-24 lg:flex-row">
+        <div className="relative flex flex-1 items-center justify-center overflow-hidden rounded-[12px] border border-[var(--border-active)]/40 bg-black">
           <VideoTrack trackRef={screenShareTrack} className="size-full object-contain" />
-          <div className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-black/70 px-3 py-1 text-xs font-medium text-white backdrop-blur-xs">
-            <MonitorUpIcon className="size-3.5 text-accent" />
-            <span>{sharerName} is sharing their screen</span>
+          <div className="nexus-nameplate absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-[8px] px-3 py-1 text-xs font-medium text-[var(--text-primary)]">
+            <MonitorUpIcon className="size-3.5 text-[var(--accent-primary)]" />
+            <span>Shared by {sharerName}</span>
           </div>
         </div>
 
-        <div className="flex gap-2 overflow-x-auto lg:w-64 lg:flex-col lg:overflow-y-auto">
+        <div className="flex gap-3 overflow-x-auto lg:w-64 lg:flex-col lg:overflow-y-auto">
           {participants.map((p) => (
             <div key={p.identity} className="w-44 shrink-0 lg:w-full">
               <MeetingParticipantTile
@@ -56,7 +56,7 @@ export function MeetingVideoGrid() {
   }
 
   return (
-    <div className="flex-1 overflow-y-auto p-3 sm:p-5">
+    <div className="ca-scroll flex-1 overflow-y-auto p-4 pb-24 sm:p-6 sm:pb-24">
       <div className="mx-auto grid max-w-6xl grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {participants.map((p) => (
           <MeetingParticipantTile

@@ -17,12 +17,11 @@ import { useCallStore } from "../store/useCallStore";
 import { useSelectedConversation } from "../hooks/useSelectedConversation";
 
 function ChatPage({ initialFilter = "all" }) {
-  const [isInfoPanelOpen, setIsInfoPanelOpen] = useState(true);
+  const [isInfoPanelOpen, setIsInfoPanelOpen] = useState(false);
 
   const getConversations = useChatStore((state) => state.getConversations);
   const getMessages = useChatStore((state) => state.getMessages);
   const getPinnedMessages = useChatStore((state) => state.getPinnedMessages);
-  const getUsers = useChatStore((state) => state.getUsers);
   const subscribeToMessages = useChatStore((state) => state.subscribeToMessages);
   const unsubscribeFromMessages = useChatStore((state) => state.unsubscribeFromMessages);
   const subscribeToGroupEvents = useChatStore((state) => state.subscribeToGroupEvents);
@@ -34,9 +33,8 @@ function ChatPage({ initialFilter = "all" }) {
   const { activeConversation, activeConversationId, isLargeScreen } = useSelectedConversation();
 
   useEffect(() => {
-    getUsers();
     getConversations();
-  }, [getConversations, getUsers]);
+  }, [getConversations]);
 
   useEffect(() => {
     subscribeToGroupEvents();
@@ -80,7 +78,7 @@ function ChatPage({ initialFilter = "all" }) {
         <ChatSidebar initialFilter={initialFilter} />
 
         <div
-          className={`flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ca-bg-deep)]/40 ${
+          className={`flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)] ${
             !isLargeScreen && !activeConversationId ? "hidden lg:flex" : "flex"
           }`}
         >
@@ -90,7 +88,7 @@ function ChatPage({ initialFilter = "all" }) {
           />
           <MessageList />
 
-          {activeConversation ? <ChatComposer /> : null}
+          {activeConversation ? <ChatComposer key={activeConversationId} /> : null}
         </div>
 
         <RightInfoPanel

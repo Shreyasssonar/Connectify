@@ -191,21 +191,28 @@ export function MessageList() {
       {activeConversation ? (
         <div
           ref={messagesScrollRef}
-          className="ca-scroll flex flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-3 py-4 sm:px-5"
+          className="ca-scroll flex flex-1 flex-col overflow-y-auto overscroll-contain bg-[var(--bg-canvas)] px-4 py-4 sm:px-6"
         >
           {activeConversation.messages.map((message, idx) => {
             const label = formatDateHeading(message.createdAt);
-            const prevLabel =
-              idx > 0
-                ? formatDateHeading(activeConversation.messages[idx - 1]?.createdAt)
-                : "";
+            const prev = idx > 0 ? activeConversation.messages[idx - 1] : null;
+            const prevLabel = prev ? formatDateHeading(prev.createdAt) : "";
             const showDate = idx === 0 || label !== prevLabel;
 
+            const isGrouped =
+              Boolean(prev) &&
+              !showDate &&
+              prev.messageType !== "SYSTEM" &&
+              message.messageType !== "SYSTEM" &&
+              String(prev.senderId || prev.role) === String(message.senderId || message.role) &&
+              Math.abs(new Date(message.createdAt).getTime() - new Date(prev.createdAt).getTime()) <
+                3 * 60 * 1000;
+
             return (
-              <div key={message.id} className="space-y-2">
+              <div key={message.id} className={isGrouped ? "mt-1" : idx === 0 ? "" : "mt-4"}>
                 {showDate ? (
-                  <div className="my-2 flex justify-center">
-                    <span className="rounded-full border border-[var(--ca-glass-border)] bg-[var(--ca-bg-deep)]/70 px-3 py-0.5 text-[11px] font-medium text-[var(--ca-text-muted)]">
+                  <div className="my-3 flex justify-center">
+                    <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)] px-3 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
                       {label}
                     </span>
                   </div>
@@ -216,6 +223,7 @@ export function MessageList() {
                 ) : (
                   <MessageBubble
                     message={message}
+                    isGrouped={isGrouped}
                     isHighlighted={String(highlightedMessageId) === String(message.id)}
                   />
                 )}

@@ -394,7 +394,7 @@ export async function getMeetings(req, res) {
       });
     }
 
-    const meetingIds = myParticipations.map((p) => p.meetingId);
+    const meetingIds = Array.from(new Set(myParticipations.map((p) => p.meetingId)));
     const where = { id: { in: meetingIds } };
 
     if (filterType === "upcoming") {
