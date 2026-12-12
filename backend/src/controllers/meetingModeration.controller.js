@@ -1,21 +1,17 @@
-import GuestParticipant from "../models/guestParticipant.model.js";
-import Meeting from "../models/meeting.model.js";
-import MeetingParticipant from "../models/meetingParticipant.model.js";
+import prisma from "../lib/prisma.js";
+import { isValidId } from "../lib/id.js";
 import { computeEffectiveGuestPermissions } from "../lib/guestAuth.js";
 import { getGuestPersonalRoom, getMeetingGuestRoom } from "../lib/guestSignaling.js";
 import { hasLiveKitConfig, updateLiveKitParticipantPermissions } from "../lib/livekit.js";
 import { buildGuestLiveKitIdentity, buildUserLiveKitIdentity } from "../lib/livekitToken.js";
 import { getUserRoom, io } from "../lib/socket.js";
-import { isValidObjectId } from "./conversation.controller.js";
 import { computeEffectiveUserPermissions } from "./livekit.controller.js";
 
 async function emitToAllMeetingSockets(meetingId, event, payload) {
-  const participants = await MeetingParticipant.find({
-    meetingId,
-    status: { $ne: "REMOVED" },
-  })
-    .select("userId")
-    .lean();
+  const participants = await prisma.meetingParticipant.findMany({
+    where: { meetingId, status: { not: "REMOVED" } },
+    select: { userId: true },
+  });
 
   const rooms = [
     ...participants.map((p) => getUserRoom(p.userId)),
@@ -28,13 +24,15 @@ async function emitToAllMeetingSockets(meetingId, event, payload) {
 }
 
 async function requireModerator(meetingId, userId) {
-  if (!isValidObjectId(meetingId)) {
+  if (!isValidId(meetingId)) {
     return { errorStatus: 400, errorMessage: "Invalid meeting ID" };
   }
 
   const [meeting, participant] = await Promise.all([
-    Meeting.findById(meetingId),
-    MeetingParticipant.findOne({ meetingId, userId, status: { $ne: "REMOVED" } }),
+    prisma.meeting.findUnique({ where: { id: meetingId } }),
+    prisma.meetingParticipant.findFirst({
+      where: { meetingId, userId, status: { not: "REMOVED" } },
+    }),
   ]);
 
   if (!meeting) return { errorStatus: 404, errorMessage: "Meeting not found" };
@@ -61,16 +59,23 @@ export async function unlockMeeting(req, res) {
 async function setMeetingLockState(req, res, locked) {
   try {
     const { meetingId } = req.params;
-    const { meeting, errorStatus, errorMessage } = await requireModerator(meetingId, req.user._id);
+    const actorId = String(req.user._id);
+    const { errorStatus, errorMessage } = await requireModerator(meetingId, actorId);
     if (errorStatus) return res.status(errorStatus).json({ message: errorMessage });
 
-    meeting.isLocked = locked;
-    meeting.auditLog.push({
-      action: locked ? "LOCKED" : "UNLOCKED",
-      actorId: req.user._id,
-      at: new Date(),
-    });
-    await meeting.save();
+    await prisma.$transaction([
+      prisma.meeting.update({
+        where: { id: meetingId },
+        data: { isLocked: locked },
+      }),
+      prisma.meetingAuditLog.create({
+        data: {
+          meetingId,
+          action: locked ? "LOCKED" : "UNLOCKED",
+          actorId,
+        },
+      }),
+    ]);
 
     const eventName = locked ? "meeting:locked" : "meeting:unlocked";
     await emitToAllMeetingSockets(meetingId, eventName, {
@@ -90,7 +95,7 @@ export async function updateMeetingSettings(req, res) {
     const { meetingId } = req.params;
     const { meeting, participant, errorStatus, errorMessage } = await requireModerator(
       meetingId,
-      req.user._id,
+      String(req.user._id),
     );
     if (errorStatus) return res.status(errorStatus).json({ message: errorMessage });
 
@@ -114,34 +119,39 @@ export async function updateMeetingSettings(req, res) {
     ];
 
     const incoming = req.body || {};
+    const nextSettings = { ...(meeting.settings || {}) };
     for (const key of booleanKeys) {
       if (incoming[key] !== undefined) {
-        meeting.settings[key] = Boolean(incoming[key]);
+        nextSettings[key] = Boolean(incoming[key]);
       }
     }
 
-    await meeting.save();
+    const updatedMeeting = await prisma.meeting.update({
+      where: { id: meetingId },
+      data: { settings: nextSettings },
+    });
 
-    // Synchronize updated LiveKit permissions to active participants & guests
-    if (meeting.livekitRoomName && hasLiveKitConfig()) {
+    if (updatedMeeting.livekitRoomName && hasLiveKitConfig()) {
       const [activeUsers, activeGuests] = await Promise.all([
-        MeetingParticipant.find({ meetingId, status: "JOINED" }).lean(),
-        GuestParticipant.find({ meetingId, status: { $in: ["ADMITTED", "JOINED"] } }).lean(),
+        prisma.meetingParticipant.findMany({ where: { meetingId, status: "JOINED" } }),
+        prisma.guestParticipant.findMany({
+          where: { meetingId, status: { in: ["ADMITTED", "JOINED"] } },
+        }),
       ]);
 
       await Promise.all([
         ...activeUsers.map((u) =>
           updateLiveKitParticipantPermissions(
-            meeting.livekitRoomName,
+            updatedMeeting.livekitRoomName,
             buildUserLiveKitIdentity(u.userId),
-            computeEffectiveUserPermissions(meeting, u),
+            computeEffectiveUserPermissions(updatedMeeting, u),
           ).catch(() => {}),
         ),
         ...activeGuests.map((g) =>
           updateLiveKitParticipantPermissions(
-            meeting.livekitRoomName,
+            updatedMeeting.livekitRoomName,
             buildGuestLiveKitIdentity(g.guestId),
-            computeEffectiveGuestPermissions(meeting, g),
+            computeEffectiveGuestPermissions(updatedMeeting, g),
           ).catch(() => {}),
         ),
       ]);
@@ -149,10 +159,10 @@ export async function updateMeetingSettings(req, res) {
 
     await emitToAllMeetingSockets(meetingId, "meeting:settings-updated", {
       meetingId: String(meetingId),
-      settings: meeting.settings,
+      settings: updatedMeeting.settings,
     });
 
-    return res.status(200).json({ settings: meeting.settings });
+    return res.status(200).json({ settings: updatedMeeting.settings });
   } catch (error) {
     console.error("Error in updateMeetingSettings:", error.message);
     return res.status(500).json({ message: "Internal server error" });
@@ -165,18 +175,28 @@ export async function muteParticipant(req, res) {
     const mode = req.body?.mode === "RESTRICT" ? "RESTRICT" : "REQUEST";
     const mediaType = req.body?.mediaType === "CAMERA" ? "CAMERA" : "MICROPHONE";
 
-    const { meeting, errorStatus, errorMessage } = await requireModerator(meetingId, req.user._id);
+    const { meeting, errorStatus, errorMessage } = await requireModerator(
+      meetingId,
+      String(req.user._id),
+    );
     if (errorStatus) return res.status(errorStatus).json({ message: errorMessage });
 
-    // Check if target is a GuestParticipant
-    const guest = await GuestParticipant.findOne({ meetingId, guestId: participantId });
+    const guest = await prisma.guestParticipant.findFirst({
+      where: { meetingId, guestId: participantId },
+    });
     if (guest) {
+      let updatedGuest = guest;
       if (mode === "RESTRICT") {
-        if (mediaType === "MICROPHONE") guest.permissions.canUseMicrophone = false;
-        else guest.permissions.canUseCamera = false;
-        await guest.save();
+        const nextPermissions = { ...(guest.permissions || {}) };
+        if (mediaType === "MICROPHONE") nextPermissions.canUseMicrophone = false;
+        else nextPermissions.canUseCamera = false;
 
-        const effective = computeEffectiveGuestPermissions(meeting, guest);
+        updatedGuest = await prisma.guestParticipant.update({
+          where: { id: guest.id },
+          data: { permissions: nextPermissions },
+        });
+
+        const effective = computeEffectiveGuestPermissions(meeting, updatedGuest);
         if (meeting.livekitRoomName && hasLiveKitConfig()) {
           await updateLiveKitParticipantPermissions(
             meeting.livekitRoomName,
@@ -200,8 +220,10 @@ export async function muteParticipant(req, res) {
       return res.status(200).json({ participantId, mode, mediaType });
     }
 
-    if (isValidObjectId(participantId)) {
-      const target = await MeetingParticipant.findOne({ meetingId, userId: participantId });
+    if (isValidId(participantId)) {
+      const target = await prisma.meetingParticipant.findFirst({
+        where: { meetingId, userId: participantId },
+      });
       if (!target || target.status === "REMOVED") {
         return res.status(404).json({ message: "Participant not found" });
       }
@@ -241,21 +263,25 @@ export async function muteParticipant(req, res) {
 export async function admitAllWaitingGuests(req, res) {
   try {
     const { meetingId } = req.params;
-    const { meeting, errorStatus, errorMessage } = await requireModerator(meetingId, req.user._id);
+    const { meeting, errorStatus, errorMessage } = await requireModerator(
+      meetingId,
+      String(req.user._id),
+    );
     if (errorStatus) return res.status(errorStatus).json({ message: errorMessage });
 
     if (meeting.isLocked) {
       return res.status(403).json({ message: "Unlock the meeting before admitting guests" });
     }
 
-    const waitingGuests = await GuestParticipant.find({ meetingId, status: "WAITING" });
+    const waitingGuests = await prisma.guestParticipant.findMany({
+      where: { meetingId, status: "WAITING" },
+    });
     if (waitingGuests.length === 0) {
       return res.status(200).json({ admittedCount: 0 });
     }
 
-    const activeCount = await GuestParticipant.countDocuments({
-      meetingId,
-      status: { $in: ["ADMITTED", "JOINED"] },
+    const activeCount = await prisma.guestParticipant.count({
+      where: { meetingId, status: { in: ["ADMITTED", "JOINED"] } },
     });
     const maxGuests = meeting.settings?.maxGuests ?? 50;
     const availableSlots = Math.max(0, maxGuests - activeCount);
@@ -266,14 +292,15 @@ export async function admitAllWaitingGuests(req, res) {
 
     await Promise.all(
       toAdmit.map(async (g) => {
-        g.status = "ADMITTED";
-        g.joinedAt = g.joinedAt || now;
-        await g.save();
+        const updated = await prisma.guestParticipant.update({
+          where: { id: g.id },
+          data: { status: "ADMITTED", joinedAt: g.joinedAt || now },
+        });
         io.to(getGuestPersonalRoom(g.guestId)).emit("guest:admitted", {
           meetingId: String(meetingId),
           guestId: g.guestId,
           status: "ADMITTED",
-          permissions: computeEffectiveGuestPermissions(meeting, g),
+          permissions: computeEffectiveGuestPermissions(meeting, updated),
         });
       }),
     );
@@ -293,15 +320,39 @@ export async function admitAllWaitingGuests(req, res) {
 
 export async function clearActiveScreenShareIfOwned(meeting, identity) {
   if (!meeting || !identity) return;
+  const meetingId = meeting._id || meeting.id;
   if (meeting.activeScreenShare?.identity !== identity) return;
 
-  await Meeting.updateOne(
-    { _id: meeting._id, "activeScreenShare.identity": identity },
-    { $set: { activeScreenShare: { identity: null, displayName: "", startedAt: null } } },
-  );
-  await emitToAllMeetingSockets(meeting._id, "meeting:screen-share-stopped", {
-    meetingId: String(meeting._id),
+  await prisma.meeting.update({
+    where: { id: meetingId },
+    data: { activeScreenShare: { identity: null, displayName: "", startedAt: null } },
+  });
+  await emitToAllMeetingSockets(meetingId, "meeting:screen-share-stopped", {
+    meetingId: String(meetingId),
     identity,
+  });
+}
+
+async function claimScreenShareSlot(meeting, identity, displayName) {
+  const meetingId = meeting._id || meeting.id;
+  const allowSimultaneous = Boolean(meeting.settings?.allowSimultaneousScreenShare);
+
+  if (!allowSimultaneous) {
+    const currentId = meeting.activeScreenShare?.identity;
+    if (currentId && currentId !== identity) {
+      return null;
+    }
+  }
+
+  return prisma.meeting.update({
+    where: { id: meetingId },
+    data: {
+      activeScreenShare: {
+        identity,
+        displayName,
+        startedAt: new Date().toISOString(),
+      },
+    },
   });
 }
 
@@ -309,49 +360,31 @@ export async function startUserScreenShare(req, res) {
   try {
     const { meetingId } = req.params;
     const user = req.user;
-    if (!isValidObjectId(meetingId)) {
+    const userId = String(user._id);
+    if (!isValidId(meetingId)) {
       return res.status(400).json({ message: "Invalid meeting ID" });
     }
 
     const [meeting, participant] = await Promise.all([
-      Meeting.findById(meetingId),
-      MeetingParticipant.findOne({ meetingId, userId: user._id, status: { $ne: "REMOVED" } }),
+      prisma.meeting.findUnique({ where: { id: meetingId } }),
+      prisma.meetingParticipant.findFirst({
+        where: { meetingId, userId, status: { not: "REMOVED" } },
+      }),
     ]);
 
     if (!meeting) return res.status(404).json({ message: "Meeting not found" });
     if (!participant) return res.status(403).json({ message: "Not authorized" });
+    if (!["SCHEDULED", "LIVE"].includes(meeting.status)) {
+      return res.status(410).json({ message: "Meeting is no longer active" });
+    }
 
     const perms = computeEffectiveUserPermissions(meeting, participant);
     if (!perms.canShareScreen) {
       return res.status(403).json({ message: "Screen sharing is disabled by the host" });
     }
 
-    const identity = buildUserLiveKitIdentity(user._id);
-    const allowSimultaneous = Boolean(meeting.settings?.allowSimultaneousScreenShare);
-    const updated = await Meeting.findOneAndUpdate(
-      {
-        _id: meetingId,
-        status: { $in: ["SCHEDULED", "LIVE"] },
-        ...(allowSimultaneous
-          ? {}
-          : {
-              $or: [
-                { "activeScreenShare.identity": null },
-                { "activeScreenShare.identity": identity },
-              ],
-            }),
-      },
-      {
-        $set: {
-          activeScreenShare: {
-            identity,
-            displayName: user.fullName,
-            startedAt: new Date(),
-          },
-        },
-      },
-      { returnDocument: "after" },
-    );
+    const identity = buildUserLiveKitIdentity(userId);
+    const updated = await claimScreenShareSlot(meeting, identity, user.fullName);
 
     if (!updated) {
       return res.status(409).json({
@@ -375,20 +408,22 @@ export async function startUserScreenShare(req, res) {
 export async function stopUserScreenShare(req, res) {
   try {
     const { meetingId } = req.params;
-    const user = req.user;
-    if (!isValidObjectId(meetingId)) {
+    const userId = String(req.user._id);
+    if (!isValidId(meetingId)) {
       return res.status(400).json({ message: "Invalid meeting ID" });
     }
 
     const [meeting, participant] = await Promise.all([
-      Meeting.findById(meetingId),
-      MeetingParticipant.findOne({ meetingId, userId: user._id, status: { $ne: "REMOVED" } }),
+      prisma.meeting.findUnique({ where: { id: meetingId } }),
+      prisma.meetingParticipant.findFirst({
+        where: { meetingId, userId, status: { not: "REMOVED" } },
+      }),
     ]);
 
     if (!meeting) return res.status(404).json({ message: "Meeting not found" });
     if (!participant) return res.status(403).json({ message: "Not authorized" });
 
-    const identity = buildUserLiveKitIdentity(user._id);
+    const identity = buildUserLiveKitIdentity(userId);
     const isModerator = participant.role === "HOST" || participant.role === "CO_HOST";
     if (
       meeting.activeScreenShare?.identity &&
@@ -398,8 +433,10 @@ export async function stopUserScreenShare(req, res) {
       return res.status(403).json({ message: "Cannot stop another participant's screen share" });
     }
 
-    meeting.activeScreenShare = { identity: null, displayName: "", startedAt: null };
-    await meeting.save();
+    await prisma.meeting.update({
+      where: { id: meetingId },
+      data: { activeScreenShare: { identity: null, displayName: "", startedAt: null } },
+    });
 
     await emitToAllMeetingSockets(meetingId, "meeting:screen-share-stopped", {
       meetingId: String(meetingId),
@@ -416,37 +453,14 @@ export async function stopUserScreenShare(req, res) {
 export async function startGuestScreenShare(req, res) {
   try {
     const { guest, meeting } = req;
+    const meetingId = meeting._id || meeting.id;
     const perms = computeEffectiveGuestPermissions(meeting, guest);
     if (!perms.canShareScreen) {
       return res.status(403).json({ message: "Screen sharing is not permitted for guests" });
     }
 
     const identity = buildGuestLiveKitIdentity(guest.guestId);
-    const allowSimultaneous = Boolean(meeting.settings?.allowSimultaneousScreenShare);
-    const updated = await Meeting.findOneAndUpdate(
-      {
-        _id: meeting._id,
-        status: { $in: ["SCHEDULED", "LIVE"] },
-        ...(allowSimultaneous
-          ? {}
-          : {
-              $or: [
-                { "activeScreenShare.identity": null },
-                { "activeScreenShare.identity": identity },
-              ],
-            }),
-      },
-      {
-        $set: {
-          activeScreenShare: {
-            identity,
-            displayName: guest.displayName,
-            startedAt: new Date(),
-          },
-        },
-      },
-      { returnDocument: "after" },
-    );
+    const updated = await claimScreenShareSlot(meeting, identity, guest.displayName);
 
     if (!updated) {
       return res.status(409).json({
@@ -454,8 +468,8 @@ export async function startGuestScreenShare(req, res) {
       });
     }
 
-    await emitToAllMeetingSockets(meeting._id, "meeting:screen-share-started", {
-      meetingId: String(meeting._id),
+    await emitToAllMeetingSockets(meetingId, "meeting:screen-share-started", {
+      meetingId: String(meetingId),
       identity,
       displayName: guest.displayName,
     });
@@ -470,14 +484,17 @@ export async function startGuestScreenShare(req, res) {
 export async function stopGuestScreenShare(req, res) {
   try {
     const { guest, meeting } = req;
+    const meetingId = meeting._id || meeting.id;
     const identity = buildGuestLiveKitIdentity(guest.guestId);
     if (meeting.activeScreenShare?.identity === identity) {
-      meeting.activeScreenShare = { identity: null, displayName: "", startedAt: null };
-      await meeting.save();
+      await prisma.meeting.update({
+        where: { id: meetingId },
+        data: { activeScreenShare: { identity: null, displayName: "", startedAt: null } },
+      });
     }
 
-    await emitToAllMeetingSockets(meeting._id, "meeting:screen-share-stopped", {
-      meetingId: String(meeting._id),
+    await emitToAllMeetingSockets(meetingId, "meeting:screen-share-stopped", {
+      meetingId: String(meetingId),
       identity,
     });
 

@@ -14,7 +14,7 @@ export function UserSearchResultItem({
   const isOnline = Boolean(user.isOnline || onlineUsers.includes(String(user._id)));
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-surface/60 p-3.5 transition-colors hover:bg-surface">
+    <div className="ca-glass-card flex flex-wrap items-center justify-between gap-3 p-4 transition-colors hover:bg-[var(--ca-glass-hover)]">
       <button
         type="button"
         onClick={() => onViewProfile?.(user)}
@@ -60,6 +60,7 @@ export function UserSearchResultItem({
           variant="primary"
           size="sm"
           isDisabled={isStarting}
+          className="ca-btn-gradient rounded-xl text-xs font-semibold"
           onPress={() => onStartChat?.(user)}
         >
           <MessageSquareIcon className="size-3.5" />

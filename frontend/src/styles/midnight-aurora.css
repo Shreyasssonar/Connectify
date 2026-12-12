@@ -1,0 +1,260 @@
+/* Connectify — Midnight Aurora Glassmorphism Design System & Multi-Theme Tokens */
+
+:root {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+
+  /* Default: Midnight Aurora */
+  --ca-bg-main: #061b16;
+  --ca-bg-secondary: #09251e;
+  --ca-bg-deep: #0b211c;
+  --ca-bg-elevated: #12332b;
+
+  --ca-glass-bg: rgba(20, 55, 45, 0.62);
+  --ca-glass-bg-strong: rgba(11, 33, 28, 0.84);
+  --ca-glass-border: rgba(190, 255, 230, 0.12);
+  --ca-glass-border-strong: rgba(190, 255, 230, 0.22);
+  --ca-glass-hover: rgba(35, 85, 70, 0.55);
+
+  --ca-accent-primary: #6757f5;
+  --ca-accent-secondary: #8b5cf6;
+  --ca-accent-blue: #369cff;
+  --ca-accent-cyan: #22d3ee;
+
+  --ca-text-primary: #f4f8f6;
+  --ca-text-secondary: #a8bbb3;
+  --ca-text-muted: #728a80;
+
+  --ca-success: #22c55e;
+  --ca-warning: #f59e0b;
+  --ca-danger: #ef4444;
+
+  --ca-shadow-glass: 0 18px 44px -16px rgba(2, 12, 9, 0.65);
+  --ca-shadow-card: 0 8px 24px -8px rgba(2, 12, 9, 0.45);
+  --ca-aurora-glow-1: rgba(34, 211, 238, 0.12);
+  --ca-aurora-glow-2: rgba(103, 87, 245, 0.16);
+  --ca-aurora-glow-3: rgba(16, 185, 129, 0.14);
+
+  /* Bridge to HeroUI / Tailwind semantic tokens */
+  --background: var(--ca-bg-main);
+  --foreground: var(--ca-text-primary);
+  --surface: var(--ca-bg-elevated);
+  --surface-foreground: var(--ca-text-primary);
+  --muted: var(--ca-text-secondary);
+  --border: var(--ca-glass-border);
+  --default: var(--ca-glass-border);
+  --accent: var(--ca-accent-primary);
+  --accent-foreground: #ffffff;
+  --success: var(--ca-success);
+  --warning: var(--ca-warning);
+  --danger: var(--ca-danger);
+}
+
+/* 1. Midnight Aurora (Explicit Dark Emerald Glass) */
+html[data-app-theme="midnight-aurora"] {
+  color-scheme: dark;
+  --ca-bg-main: #061b16;
+  --ca-bg-secondary: #09251e;
+  --ca-bg-deep: #0b211c;
+  --ca-bg-elevated: #12332b;
+  --ca-glass-bg: rgba(20, 55, 45, 0.62);
+  --ca-glass-bg-strong: rgba(11, 33, 28, 0.86);
+  --ca-glass-border: rgba(190, 255, 230, 0.12);
+  --ca-glass-border-strong: rgba(190, 255, 230, 0.22);
+  --ca-glass-hover: rgba(35, 85, 70, 0.55);
+  --ca-text-primary: #f4f8f6;
+  --ca-text-secondary: #a8bbb3;
+  --ca-text-muted: #728a80;
+  --ca-shadow-glass: 0 18px 44px -16px rgba(2, 12, 9, 0.68);
+  --ca-shadow-card: 0 8px 24px -8px rgba(2, 12, 9, 0.45);
+  --ca-aurora-glow-1: rgba(34, 211, 238, 0.12);
+  --ca-aurora-glow-2: rgba(103, 87, 245, 0.16);
+  --ca-aurora-glow-3: rgba(16, 185, 129, 0.14);
+}
+
+/* 2. Arctic Minimal (Clean Light Glass) */
+html[data-app-theme="arctic-minimal"] {
+  color-scheme: light;
+  --ca-bg-main: #f3f7fa;
+  --ca-bg-secondary: #eaf0f6;
+  --ca-bg-deep: #ffffff;
+  --ca-bg-elevated: #ffffff;
+  --ca-glass-bg: rgba(255, 255, 255, 0.78);
+  --ca-glass-bg-strong: rgba(255, 255, 255, 0.92);
+  --ca-glass-border: rgba(15, 23, 42, 0.09);
+  --ca-glass-border-strong: rgba(15, 23, 42, 0.16);
+  --ca-glass-hover: rgba(226, 232, 240, 0.65);
+  --ca-text-primary: #0f172a;
+  --ca-text-secondary: #475569;
+  --ca-text-muted: #64748b;
+  --ca-shadow-glass: 0 18px 40px -16px rgba(15, 23, 42, 0.12);
+  --ca-shadow-card: 0 8px 20px -8px rgba(15, 23, 42, 0.08);
+  --ca-aurora-glow-1: rgba(54, 156, 255, 0.12);
+  --ca-aurora-glow-2: rgba(103, 87, 245, 0.1);
+  --ca-aurora-glow-3: rgba(34, 211, 238, 0.08);
+}
+
+/* 3. Obsidian Glass (Dark Neutral Glass) */
+html[data-app-theme="obsidian-glass"] {
+  color-scheme: dark;
+  --ca-bg-main: #09090b;
+  --ca-bg-secondary: #111114;
+  --ca-bg-deep: #141418;
+  --ca-bg-elevated: #1c1c22;
+  --ca-glass-bg: rgba(24, 24, 29, 0.72);
+  --ca-glass-bg-strong: rgba(17, 17, 20, 0.88);
+  --ca-glass-border: rgba(255, 255, 255, 0.1);
+  --ca-glass-border-strong: rgba(255, 255, 255, 0.2);
+  --ca-glass-hover: rgba(45, 45, 54, 0.62);
+  --ca-text-primary: #fafafa;
+  --ca-text-secondary: #a1a1aa;
+  --ca-text-muted: #71717a;
+  --ca-shadow-glass: 0 18px 44px -16px rgba(0, 0, 0, 0.75);
+  --ca-shadow-card: 0 8px 24px -8px rgba(0, 0, 0, 0.5);
+  --ca-aurora-glow-1: rgba(103, 87, 245, 0.14);
+  --ca-aurora-glow-2: rgba(54, 156, 255, 0.1);
+  --ca-aurora-glow-3: rgba(139, 92, 246, 0.1);
+}
+
+/* 4. Soft Lavender (Light Lavender Theme) */
+html[data-app-theme="soft-lavender"] {
+  color-scheme: light;
+  --ca-bg-main: #f4f1ff;
+  --ca-bg-secondary: #ebe5ff;
+  --ca-bg-deep: #faf8ff;
+  --ca-bg-elevated: #ffffff;
+  --ca-glass-bg: rgba(255, 255, 255, 0.75);
+  --ca-glass-bg-strong: rgba(250, 248, 255, 0.92);
+  --ca-glass-border: rgba(103, 87, 245, 0.14);
+  --ca-glass-border-strong: rgba(103, 87, 245, 0.26);
+  --ca-glass-hover: rgba(237, 233, 254, 0.8);
+  --ca-text-primary: #1e1b4b;
+  --ca-text-secondary: #4c4678;
+  --ca-text-muted: #6d6898;
+  --ca-shadow-glass: 0 18px 40px -16px rgba(76, 29, 149, 0.12);
+  --ca-shadow-card: 0 8px 20px -8px rgba(76, 29, 149, 0.08);
+  --ca-aurora-glow-1: rgba(139, 92, 246, 0.14);
+  --ca-aurora-glow-2: rgba(54, 156, 255, 0.1);
+  --ca-aurora-glow-3: rgba(103, 87, 245, 0.12);
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--ca-bg-main);
+  color: var(--ca-text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Subtle Aurora Ambient Backdrop */
+.ca-aurora-canvas {
+  background-color: var(--ca-bg-main);
+  background-image:
+    radial-gradient(circle at 12% 14%, var(--ca-aurora-glow-3) 0%, transparent 42%),
+    radial-gradient(circle at 86% 18%, var(--ca-aurora-glow-2) 0%, transparent 44%),
+    radial-gradient(circle at 60% 88%, var(--ca-aurora-glow-1) 0%, transparent 46%);
+}
+
+/* Glass Surfaces */
+.ca-glass-panel {
+  background: var(--ca-glass-bg);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--ca-glass-border);
+  box-shadow: var(--ca-shadow-glass);
+}
+
+.ca-glass-card {
+  background: var(--ca-glass-bg);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  border: 1px solid var(--ca-glass-border);
+  box-shadow: var(--ca-shadow-card);
+  border-radius: 18px;
+}
+
+.ca-glass-elevated {
+  background: var(--ca-glass-bg-strong);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  border: 1px solid var(--ca-glass-border-strong);
+  box-shadow: var(--ca-shadow-glass);
+}
+
+.ca-glass-input {
+  background: var(--ca-bg-deep);
+  border: 1px solid var(--ca-glass-border);
+  color: var(--ca-text-primary);
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.ca-glass-input::placeholder {
+  color: var(--ca-text-muted);
+}
+
+.ca-glass-input:focus,
+.ca-glass-input:focus-within {
+  outline: none;
+  border-color: var(--ca-accent-primary);
+  box-shadow: 0 0 0 3px rgba(103, 87, 245, 0.2);
+}
+
+/* Primary Violet-Blue Gradient CTA */
+.ca-btn-gradient {
+  background: linear-gradient(135deg, var(--ca-accent-primary) 0%, var(--ca-accent-blue) 100%);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 8px 22px -6px rgba(103, 87, 245, 0.55);
+  transition: transform 150ms ease, filter 150ms ease, box-shadow 150ms ease;
+}
+
+.ca-btn-gradient:hover:not(:disabled) {
+  filter: brightness(1.07);
+  box-shadow: 0 10px 26px -6px rgba(103, 87, 245, 0.7);
+}
+
+.ca-btn-gradient:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+/* Outgoing message bubble gradient */
+.ca-bubble-outgoing {
+  background: linear-gradient(135deg, #6757f5 0%, #5b6cf9 55%, #369cff 100%);
+  color: #ffffff;
+  box-shadow: 0 8px 20px -8px rgba(103, 87, 245, 0.55);
+}
+
+/* Incoming message bubble */
+.ca-bubble-incoming {
+  background: var(--ca-bg-elevated);
+  border: 1px solid var(--ca-glass-border);
+  color: var(--ca-text-primary);
+}
+
+/* Custom slim scrollbars */
+.ca-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.ca-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ca-scroll::-webkit-scrollbar-thumb {
+  background: var(--ca-glass-border-strong);
+  border-radius: 9999px;
+}
+
+.ca-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--ca-text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

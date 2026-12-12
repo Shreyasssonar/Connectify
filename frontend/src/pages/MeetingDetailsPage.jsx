@@ -3,6 +3,7 @@ import { ArrowLeftIcon, CopyIcon, UserPlusIcon, VideoIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import toast from "react-hot-toast";
 import { Link, useNavigate, useParams } from "react-router";
+import { AppShell } from "../components/layout/AppShell";
 import { useMeetingStore } from "../store/useMeetingStore";
 import { useAuthStore } from "../store/useAuthStore";
 import { useChatStore } from "../store/useChatStore";
@@ -41,12 +42,19 @@ export default function MeetingDetailsPage() {
   if (isMeetingsLoading && !activeMeeting) return <PageLoader />;
   if (!activeMeeting) {
     return (
-      <div className="flex min-h-dvh flex-col items-center justify-center bg-background p-4 text-foreground">
-        <p className="text-sm text-muted">Meeting not found or access denied.</p>
-        <Link to="/meetings" className="mt-3 text-sm font-medium text-accent hover:underline">
-          Back to Meetings
-        </Link>
-      </div>
+      <AppShell title="Meeting Details">
+        <div className="ca-glass-card flex flex-col items-center justify-center p-10 text-center">
+          <p className="text-sm text-[var(--ca-text-secondary)]">
+            Meeting not found or access denied.
+          </p>
+          <Link
+            to="/meetings"
+            className="mt-3 text-sm font-semibold text-[var(--ca-accent-cyan)] hover:underline"
+          >
+            Back to Meetings
+          </Link>
+        </div>
+      </AppShell>
     );
   }
 
@@ -67,46 +75,53 @@ export default function MeetingDetailsPage() {
   };
 
   return (
-    <div className="min-h-dvh bg-background p-4 text-foreground sm:p-6">
+    <AppShell
+      title={activeMeeting.title}
+      description="Meeting room details, participants, and guest access controls."
+    >
       <div className="mx-auto max-w-4xl space-y-5">
         <div className="flex items-center justify-between gap-3">
           <Link
             to="/meetings"
-            className="inline-flex items-center gap-1 rounded-xl border border-border px-3 py-1.5 text-xs font-medium hover:bg-surface"
+            className="ca-glass-card inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold hover:bg-[var(--ca-glass-hover)]"
           >
             <ArrowLeftIcon className="size-3.5" /> All Meetings
           </Link>
           <MeetingStatusBadge status={activeMeeting.status} />
         </div>
 
-        <div className="rounded-2xl border border-border bg-surface/60 p-5 space-y-3">
-          <h1 className="text-xl font-bold">{activeMeeting.title}</h1>
+        <div className="ca-glass-card space-y-4 p-6">
+          <h2 className="text-xl font-bold text-[var(--ca-text-primary)]">{activeMeeting.title}</h2>
           {activeMeeting.description ? (
-            <p className="text-sm text-muted">{activeMeeting.description}</p>
+            <p className="text-sm text-[var(--ca-text-secondary)]">{activeMeeting.description}</p>
           ) : null}
 
-          <div className="grid grid-cols-1 gap-2 text-xs text-muted sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2.5 text-xs text-[var(--ca-text-secondary)] sm:grid-cols-2">
             <div>
-              <span className="font-semibold text-foreground">Meeting Code:</span>{" "}
-              <code className="rounded bg-background px-1.5 py-0.5">{activeMeeting.meetingCode}</code>
+              <span className="font-semibold text-[var(--ca-text-primary)]">Meeting Code:</span>{" "}
+              <code className="rounded-md bg-[var(--ca-bg-deep)] px-2 py-0.5 text-[var(--ca-accent-cyan)]">
+                {activeMeeting.meetingCode}
+              </code>
             </div>
             <div>
-              <span className="font-semibold text-foreground">Timezone:</span>{" "}
+              <span className="font-semibold text-[var(--ca-text-primary)]">Timezone:</span>{" "}
               {activeMeeting.timezone}
             </div>
             {activeMeeting.scheduledStartAt ? (
               <div>
-                <span className="font-semibold text-foreground">Scheduled Start:</span>{" "}
+                <span className="font-semibold text-[var(--ca-text-primary)]">
+                  Scheduled Start:
+                </span>{" "}
                 {new Date(activeMeeting.scheduledStartAt).toLocaleString()}
               </div>
             ) : null}
             <div>
-              <span className="font-semibold text-foreground">Host:</span>{" "}
+              <span className="font-semibold text-[var(--ca-text-primary)]">Host:</span>{" "}
               {activeMeeting.host?.fullName}
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2 pt-2">
+          <div className="flex flex-wrap gap-2 border-t border-[var(--ca-glass-border)] pt-4">
             <Button variant="ghost" size="sm" onPress={handleCopyLink}>
               <CopyIcon className="size-3.5" /> Copy Link
             </Button>
@@ -116,16 +131,25 @@ export default function MeetingDetailsPage() {
                 <Button
                   variant="primary"
                   size="sm"
+                  className="ca-btn-gradient rounded-xl text-xs font-semibold"
                   onPress={() => navigate(`/meetings/${activeMeeting._id}/room`)}
                 >
                   <VideoIcon className="size-3.5" /> Enter Media Room
                 </Button>
                 {activeMeeting.myStatus === "JOINED" ? (
-                  <Button variant="secondary" size="sm" onPress={() => leaveMeeting(activeMeeting._id)}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onPress={() => leaveMeeting(activeMeeting._id)}
+                  >
                     Leave Meeting
                   </Button>
                 ) : (
-                  <Button variant="primary" size="sm" onPress={() => joinMeeting(activeMeeting._id)}>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onPress={() => joinMeeting(activeMeeting._id)}
+                  >
                     Join Meeting
                   </Button>
                 )}
@@ -168,7 +192,7 @@ export default function MeetingDetailsPage() {
                         }
                       }}
                     >
-                      <span className="text-danger">Cancel</span>
+                      <span className="text-[var(--ca-danger)]">Cancel</span>
                     </Button>
                   </>
                 ) : null}
@@ -177,10 +201,10 @@ export default function MeetingDetailsPage() {
           </div>
         </div>
 
-        <div className="space-y-3">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">
+        <div className="ca-glass-card space-y-3 p-5">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--ca-text-muted)]">
             Participants & Attendance ({activeMeeting.participantCount || 0})
-          </h2>
+          </h3>
           <MeetingParticipants
             participants={activeMeeting.participants}
             myRole={activeMeeting.myRole}
@@ -208,6 +232,6 @@ export default function MeetingDetailsPage() {
         onClose={() => setInviteOpen(false)}
       />
       <ScheduleMeetingModal />
-    </div>
+    </AppShell>
   );
 }

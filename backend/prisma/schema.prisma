@@ -1,0 +1,739 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum ConversationType {
+  DIRECT
+  GROUP
+}
+
+enum MemberRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  VIDEO
+  FILE
+  SYSTEM
+}
+
+enum MessageStatus {
+  SENT
+  DELIVERED
+  READ
+}
+
+enum JoinRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum ConnectionRequestStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+}
+
+enum CallType {
+  AUDIO
+  VIDEO
+}
+
+enum CallStatus {
+  INITIATING
+  RINGING
+  ACCEPTED
+  REJECTED
+  CANCELLED
+  BUSY
+  MISSED
+  ENDED
+  FAILED
+}
+
+enum MeetingStatus {
+  SCHEDULED
+  LIVE
+  ENDED
+  CANCELLED
+  EXPIRED
+}
+
+enum MeetingVisibility {
+  PRIVATE
+  INVITE_ONLY
+  PUBLIC_AUTH
+}
+
+enum MeetingParticipantRole {
+  HOST
+  CO_HOST
+  PARTICIPANT
+}
+
+enum MeetingParticipantStatus {
+  INVITED
+  ACCEPTED
+  DECLINED
+  JOINED
+  LEFT
+  REMOVED
+}
+
+enum MeetingInviteStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  REVOKED
+  EXPIRED
+}
+
+enum MeetingInviteType {
+  EMAIL
+  GUEST_LINK
+}
+
+enum EmailDeliveryStatus {
+  NOT_CONFIGURED
+  SHARE_LINK_ONLY
+}
+
+enum MeetingMessageSenderType {
+  USER
+  GUEST
+}
+
+enum GuestStatus {
+  PENDING
+  WAITING
+  ADMITTED
+  JOINED
+  LEFT
+  DENIED
+  REMOVED
+  BLOCKED
+  EXPIRED
+}
+
+enum NotificationType {
+  MESSAGE
+  MENTION
+  CALL
+  MEETING_INVITE
+  MEETING_REMINDER
+  GROUP_INVITE
+  SYSTEM
+}
+
+// ---------------------------------------------------------------------------
+// A. User & Identity Management
+// ---------------------------------------------------------------------------
+
+model User {
+  id                   String   @id @default(uuid()) @db.Uuid
+  clerkId              String   @unique @map("clerk_id")
+  email                String   @unique
+  username             String?  @unique
+  fullName             String   @map("full_name")
+  profilePic           String   @default("") @map("profile_pic")
+  bio                  String   @default("")
+  isActive             Boolean  @default(true) @map("is_active")
+  isDiscoverable       Boolean  @default(true) @map("is_discoverable")
+  searchableByEmail    Boolean  @default(true) @map("searchable_by_email")
+  searchableByUsername Boolean  @default(true) @map("searchable_by_username")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  profile              UserProfile?
+  settings             UserSettings?
+  devices              UserDevice[]
+  blockedUsers         UserBlock[]          @relation("UserBlocksInitiated")
+  blockedByUsers       UserBlock[]          @relation("UserBlocksReceived")
+  sentConnections      ConnectionRequest[]  @relation("ConnectionRequestsSent")
+  receivedConnections  ConnectionRequest[]  @relation("ConnectionRequestsReceived")
+
+  createdConversations Conversation[]       @relation("ConversationCreator")
+  memberships          ConversationMember[]
+  sentMessages         Message[]            @relation("MessageSender")
+  messageReceipts      MessageReceipt[]
+  messageReactions     MessageReaction[]
+  pinnedMessages       PinnedMessage[]
+  savedMessages        SavedMessage[]
+
+  createdGroupInvites  GroupInvitation[]    @relation("GroupInviteCreator")
+  revokedGroupInvites  GroupInvitation[]    @relation("GroupInviteRevoker")
+  groupJoinRequests    GroupJoinRequest[]   @relation("JoinRequestUser")
+  reviewedJoinRequests GroupJoinRequest[]   @relation("JoinRequestReviewer")
+
+  callsInitiated       CallSession[]        @relation("CallCaller")
+  callsReceived        CallSession[]        @relation("CallRecipient")
+  callsEnded           CallSession[]        @relation("CallEndedBy")
+  callParticipations   CallParticipant[]
+
+  hostedMeetings       Meeting[]            @relation("MeetingHost")
+  meetingParticipations MeetingParticipant[] @relation("MeetingParticipantUser")
+  meetingInvitesSent   MeetingParticipant[] @relation("MeetingParticipantInviter")
+  createdMeetingInvites MeetingInvitation[] @relation("MeetingInviteCreator")
+  revokedMeetingInvites MeetingInvitation[] @relation("MeetingInviteRevoker")
+  meetingAuditLogs     MeetingAuditLog[]
+
+  notifications        Notification[]       @relation("NotificationRecipient")
+  actedNotifications   Notification[]       @relation("NotificationActor")
+
+  @@index([isDiscoverable, isActive])
+  @@index([fullName])
+  @@map("users")
+}
+
+model UserProfile {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @unique @map("user_id") @db.Uuid
+  displayName   String   @default("") @map("display_name")
+  statusMessage String   @default("") @map("status_message")
+  timezone      String   @default("UTC")
+  locale        String   @default("en")
+  avatarUrl     String   @default("") @map("avatar_url")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_profiles")
+}
+
+model UserSettings {
+  id                   String   @id @default(uuid()) @db.Uuid
+  userId               String   @unique @map("user_id") @db.Uuid
+  theme                String   @default("midnight-aurora")
+  notificationsEnabled Boolean  @default(true) @map("notifications_enabled")
+  soundEnabled         Boolean  @default(true) @map("sound_enabled")
+  showOnlineStatus     Boolean  @default(true) @map("show_online_status")
+  readReceiptsEnabled  Boolean  @default(true) @map("read_receipts_enabled")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_settings")
+}
+
+model UserDevice {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  deviceId     String   @map("device_id")
+  platform     String   @default("web")
+  userAgent    String   @default("") @map("user_agent")
+  pushToken    String   @default("") @map("push_token")
+  lastActiveAt DateTime @default(now()) @map("last_active_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, deviceId])
+  @@map("user_devices")
+}
+
+model UserBlock {
+  id        String   @id @default(uuid()) @db.Uuid
+  blockerId String   @map("blocker_id") @db.Uuid
+  blockedId String   @map("blocked_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  blocker User @relation("UserBlocksInitiated", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked User @relation("UserBlocksReceived", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@unique([blockerId, blockedId])
+  @@index([blockedId])
+  @@map("user_blocks")
+}
+
+model ConnectionRequest {
+  id         String                  @id @default(uuid()) @db.Uuid
+  senderId   String                  @map("sender_id") @db.Uuid
+  receiverId String                  @map("receiver_id") @db.Uuid
+  status     ConnectionRequestStatus @default(PENDING)
+  createdAt  DateTime                @default(now()) @map("created_at")
+  updatedAt  DateTime                @updatedAt @map("updated_at")
+
+  sender   User @relation("ConnectionRequestsSent", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver User @relation("ConnectionRequestsReceived", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@unique([senderId, receiverId])
+  @@index([receiverId, status])
+  @@map("connection_requests")
+}
+
+// ---------------------------------------------------------------------------
+// B. Conversation Management
+// ---------------------------------------------------------------------------
+
+model Conversation {
+  id            String           @id @default(uuid()) @db.Uuid
+  type          ConversationType @default(DIRECT)
+  directKey     String?          @unique @map("direct_key")
+  name          String           @default("")
+  description   String           @default("")
+  avatar        String           @default("")
+  createdById   String           @map("created_by_id") @db.Uuid
+  lastMessageId String?          @map("last_message_id") @db.Uuid
+  lastMessageAt DateTime?        @map("last_message_at")
+  settings      Json             @default("{}")
+  maxMembers    Int              @default(100) @map("max_members")
+  isActive      Boolean          @default(true) @map("is_active")
+  createdAt     DateTime         @default(now()) @map("created_at")
+  updatedAt     DateTime         @updatedAt @map("updated_at")
+
+  createdBy    User                 @relation("ConversationCreator", fields: [createdById], references: [id])
+  lastMessage  Message?             @relation("ConversationLastMessage", fields: [lastMessageId], references: [id], onDelete: SetNull)
+  members      ConversationMember[]
+  messages     Message[]            @relation("ConversationMessages")
+  pinned       PinnedMessage[]
+  invitations  GroupInvitation[]
+  joinRequests GroupJoinRequest[]
+  calls        CallSession[]
+
+  @@index([isActive, lastMessageAt(sort: Desc), updatedAt(sort: Desc)])
+  @@map("conversations")
+}
+
+model ConversationMember {
+  id             String     @id @default(uuid()) @db.Uuid
+  conversationId String     @map("conversation_id") @db.Uuid
+  userId         String     @map("user_id") @db.Uuid
+  role           MemberRole @default(MEMBER)
+  joinedAt       DateTime   @default(now()) @map("joined_at")
+  lastReadAt     DateTime   @default(now()) @map("last_read_at")
+  isMuted        Boolean    @default(false) @map("is_muted")
+  isArchived     Boolean    @default(false) @map("is_archived")
+  isActive       Boolean    @default(true) @map("is_active")
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@index([userId, isActive])
+  @@index([userId, conversationId])
+  @@map("conversation_members")
+}
+
+// ---------------------------------------------------------------------------
+// C. Messaging
+// ---------------------------------------------------------------------------
+
+model Message {
+  id                        String        @id @default(uuid()) @db.Uuid
+  conversationId            String        @map("conversation_id") @db.Uuid
+  senderId                  String        @map("sender_id") @db.Uuid
+  text                      String?
+  image                     String?
+  video                     String?
+  messageType               MessageType   @default(TEXT) @map("message_type")
+  systemData                Json?         @map("system_data")
+  status                    MessageStatus @default(SENT)
+  replyToId                 String?       @map("reply_to_id") @db.Uuid
+  forwardedFromMessageId    String?       @map("forwarded_from_message_id") @db.Uuid
+  forwardedFromConversationId String?    @map("forwarded_from_conversation_id") @db.Uuid
+  forwardedFromSenderId     String?       @map("forwarded_from_sender_id") @db.Uuid
+  forwardedFromSenderName   String?       @map("forwarded_from_sender_name")
+  editedAt                  DateTime?     @map("edited_at")
+  deletedAt                 DateTime?     @map("deleted_at")
+  deletedById               String?       @map("deleted_by_id") @db.Uuid
+  deletedForUserIds         String[]      @default([]) @map("deleted_for_user_ids")
+  createdAt                 DateTime      @default(now()) @map("created_at")
+  updatedAt                 DateTime      @updatedAt @map("updated_at")
+
+  conversation     Conversation        @relation("ConversationMessages", fields: [conversationId], references: [id], onDelete: Cascade)
+  sender           User                @relation("MessageSender", fields: [senderId], references: [id])
+  replyTo          Message?            @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies          Message[]           @relation("MessageReplies")
+  lastForConversations Conversation[]  @relation("ConversationLastMessage")
+  receipts         MessageReceipt[]
+  reactions        MessageReaction[]
+  attachments      MessageAttachment[]
+  pins             PinnedMessage[]
+  savedBy          SavedMessage[]
+
+  @@index([conversationId, createdAt(sort: Desc)])
+  @@index([senderId, createdAt(sort: Desc)])
+  @@map("messages")
+}
+
+model MessageReceipt {
+  id          String    @id @default(uuid()) @db.Uuid
+  messageId   String    @map("message_id") @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  deliveredAt DateTime? @map("delivered_at")
+  readAt      DateTime? @map("read_at")
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([userId, readAt])
+  @@map("message_receipts")
+}
+
+model MessageReaction {
+  id        String   @id @default(uuid()) @db.Uuid
+  messageId String   @map("message_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  emoji     String   @db.VarChar(16)
+  reactedAt DateTime @default(now()) @map("reacted_at")
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId, emoji])
+  @@index([messageId, userId])
+  @@map("message_reactions")
+}
+
+model MessageAttachment {
+  id        String   @id @default(uuid()) @db.Uuid
+  messageId String   @map("message_id") @db.Uuid
+  url       String
+  mimeType  String   @default("") @map("mime_type")
+  fileName  String   @default("") @map("file_name")
+  fileSize  Int      @default(0) @map("file_size")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+  @@map("message_attachments")
+}
+
+model PinnedMessage {
+  id             String   @id @default(uuid()) @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  messageId      String   @map("message_id") @db.Uuid
+  pinnedById     String   @map("pinned_by_id") @db.Uuid
+  pinnedAt       DateTime @default(now()) @map("pinned_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  message      Message      @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  pinnedBy     User         @relation(fields: [pinnedById], references: [id])
+
+  @@unique([conversationId, messageId])
+  @@index([conversationId, pinnedAt(sort: Desc)])
+  @@map("pinned_messages")
+}
+
+model SavedMessage {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  messageId String   @map("message_id") @db.Uuid
+  savedAt   DateTime @default(now()) @map("saved_at")
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, messageId])
+  @@index([userId, savedAt(sort: Desc)])
+  @@map("saved_messages")
+}
+
+// ---------------------------------------------------------------------------
+// D. Group Management
+// ---------------------------------------------------------------------------
+
+model GroupInvitation {
+  id             String    @id @default(uuid()) @db.Uuid
+  conversationId String    @map("conversation_id") @db.Uuid
+  tokenHash      String    @unique @map("token_hash")
+  createdById    String    @map("created_by_id") @db.Uuid
+  expiresAt      DateTime  @map("expires_at")
+  maxUses        Int?      @map("max_uses")
+  useCount       Int       @default(0) @map("use_count")
+  isRevoked      Boolean   @default(false) @map("is_revoked")
+  revokedAt      DateTime? @map("revoked_at")
+  revokedById    String?   @map("revoked_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  conversation Conversation       @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  createdBy    User               @relation("GroupInviteCreator", fields: [createdById], references: [id])
+  revokedBy    User?              @relation("GroupInviteRevoker", fields: [revokedById], references: [id])
+  joinRequests GroupJoinRequest[]
+
+  @@index([conversationId, isRevoked, expiresAt(sort: Desc)])
+  @@index([expiresAt])
+  @@map("group_invitations")
+}
+
+model GroupJoinRequest {
+  id             String            @id @default(uuid()) @db.Uuid
+  conversationId String            @map("conversation_id") @db.Uuid
+  userId         String            @map("user_id") @db.Uuid
+  invitationId   String?           @map("invitation_id") @db.Uuid
+  status         JoinRequestStatus @default(PENDING)
+  message        String            @default("")
+  reviewedById   String?           @map("reviewed_by_id") @db.Uuid
+  reviewedAt     DateTime?         @map("reviewed_at")
+  expiresAt      DateTime          @map("expires_at")
+  createdAt      DateTime          @default(now()) @map("created_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+
+  conversation Conversation     @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User             @relation("JoinRequestUser", fields: [userId], references: [id], onDelete: Cascade)
+  invitation   GroupInvitation? @relation(fields: [invitationId], references: [id], onDelete: SetNull)
+  reviewedBy   User?            @relation("JoinRequestReviewer", fields: [reviewedById], references: [id])
+
+  @@index([conversationId, status, createdAt(sort: Desc)])
+  @@map("group_join_requests")
+}
+
+// ---------------------------------------------------------------------------
+// E. Calling
+// ---------------------------------------------------------------------------
+
+model CallSession {
+  id             String     @id @default(uuid()) @db.Uuid
+  callId         String     @unique @map("call_id")
+  conversationId String     @map("conversation_id") @db.Uuid
+  callerId       String     @map("caller_id") @db.Uuid
+  recipientId    String     @map("recipient_id") @db.Uuid
+  callType       CallType   @map("call_type")
+  status         CallStatus @default(INITIATING)
+  startedAt      DateTime   @default(now()) @map("started_at")
+  acceptedAt     DateTime?  @map("accepted_at")
+  endedAt        DateTime?  @map("ended_at")
+  duration       Int        @default(0)
+  endedById      String?    @map("ended_by_id") @db.Uuid
+  failureReason  String     @default("") @map("failure_reason")
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  conversation Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  caller       User              @relation("CallCaller", fields: [callerId], references: [id])
+  recipient    User              @relation("CallRecipient", fields: [recipientId], references: [id])
+  endedBy      User?             @relation("CallEndedBy", fields: [endedById], references: [id])
+  participants CallParticipant[]
+
+  @@index([callerId, createdAt(sort: Desc)])
+  @@index([recipientId, createdAt(sort: Desc)])
+  @@index([conversationId, createdAt(sort: Desc)])
+  @@index([status])
+  @@map("call_sessions")
+}
+
+model CallParticipant {
+  id            String    @id @default(uuid()) @db.Uuid
+  callSessionId String    @map("call_session_id") @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  joinedAt      DateTime  @default(now()) @map("joined_at")
+  leftAt        DateTime? @map("left_at")
+  isMuted       Boolean   @default(false) @map("is_muted")
+  isCameraOff   Boolean   @default(false) @map("is_camera_off")
+
+  callSession CallSession @relation(fields: [callSessionId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([callSessionId, userId])
+  @@map("call_participants")
+}
+
+// ---------------------------------------------------------------------------
+// F & G. Meetings & Guest Access
+// ---------------------------------------------------------------------------
+
+model Meeting {
+  id                String            @id @default(uuid()) @db.Uuid
+  title             String
+  description       String            @default("")
+  hostId            String            @map("host_id") @db.Uuid
+  meetingCode       String            @unique @map("meeting_code")
+  meetingLink       String            @map("meeting_link")
+  livekitRoomName   String?           @unique @map("livekit_room_name")
+  scheduledStartAt  DateTime?         @map("scheduled_start_at")
+  scheduledEndAt    DateTime?         @map("scheduled_end_at")
+  actualStartedAt   DateTime?         @map("actual_started_at")
+  actualEndedAt     DateTime?         @map("actual_ended_at")
+  timezone          String            @default("UTC")
+  status            MeetingStatus     @default(SCHEDULED)
+  visibility        MeetingVisibility @default(INVITE_ONLY)
+  isLocked          Boolean           @default(false) @map("is_locked")
+  activeScreenShare Json              @default("{\"identity\":null,\"displayName\":\"\",\"startedAt\":null}") @map("active_screen_share")
+  settings          Json              @default("{}")
+  reminderSentAt    DateTime?         @map("reminder_sent_at")
+  createdAt         DateTime          @default(now()) @map("created_at")
+  updatedAt         DateTime          @updatedAt @map("updated_at")
+
+  host         User                 @relation("MeetingHost", fields: [hostId], references: [id])
+  participants MeetingParticipant[]
+  invitations  MeetingInvitation[]
+  messages     MeetingMessage[]
+  auditLogs    MeetingAuditLog[]
+  guests       GuestParticipant[]
+  guestSessions GuestSession[]
+
+  @@index([hostId, status, scheduledStartAt(sort: Desc)])
+  @@index([status, scheduledStartAt, reminderSentAt])
+  @@map("meetings")
+}
+
+model MeetingParticipant {
+  id                        String                   @id @default(uuid()) @db.Uuid
+  meetingId                 String                   @map("meeting_id") @db.Uuid
+  userId                    String                   @map("user_id") @db.Uuid
+  role                      MeetingParticipantRole   @default(PARTICIPANT)
+  status                    MeetingParticipantStatus @default(INVITED)
+  invitedById               String?                  @map("invited_by_id") @db.Uuid
+  joinedAt                  DateTime?                @map("joined_at")
+  leftAt                    DateTime?                @map("left_at")
+  attendanceDurationSeconds Int                      @default(0) @map("attendance_duration_seconds")
+  createdAt                 DateTime                 @default(now()) @map("created_at")
+  updatedAt                 DateTime                 @updatedAt @map("updated_at")
+
+  meeting   Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  user      User    @relation("MeetingParticipantUser", fields: [userId], references: [id], onDelete: Cascade)
+  invitedBy User?   @relation("MeetingParticipantInviter", fields: [invitedById], references: [id])
+
+  @@unique([meetingId, userId])
+  @@index([userId, status])
+  @@map("meeting_participants")
+}
+
+model MeetingInvitation {
+  id                  String              @id @default(uuid()) @db.Uuid
+  meetingId           String              @map("meeting_id") @db.Uuid
+  invitedById         String              @map("invited_by_id") @db.Uuid
+  email               String              @default("")
+  tokenHash           String?             @unique @map("token_hash")
+  expiresAt           DateTime            @map("expires_at")
+  status              MeetingInviteStatus @default(PENDING)
+  emailDeliveryStatus EmailDeliveryStatus @default(SHARE_LINK_ONLY) @map("email_delivery_status")
+  type                MeetingInviteType   @default(EMAIL)
+  maxUses             Int?                @map("max_uses")
+  useCount            Int                 @default(0) @map("use_count")
+  revokedAt           DateTime?           @map("revoked_at")
+  revokedById         String?             @map("revoked_by_id") @db.Uuid
+  createdAt           DateTime            @default(now()) @map("created_at")
+  updatedAt           DateTime            @updatedAt @map("updated_at")
+
+  meeting   Meeting            @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  invitedBy User               @relation("MeetingInviteCreator", fields: [invitedById], references: [id])
+  revokedBy User?              @relation("MeetingInviteRevoker", fields: [revokedById], references: [id])
+  guests    GuestParticipant[]
+
+  @@index([meetingId, email])
+  @@map("meeting_invitations")
+}
+
+model MeetingMessage {
+  id                String                   @id @default(uuid()) @db.Uuid
+  meetingId         String                   @map("meeting_id") @db.Uuid
+  senderType        MeetingMessageSenderType @map("sender_type")
+  senderId          String                   @map("sender_id")
+  senderDisplayName String                   @map("sender_display_name")
+  message           String
+  editedAt          DateTime?                @map("edited_at")
+  deletedAt         DateTime?                @map("deleted_at")
+  createdAt         DateTime                 @default(now()) @map("created_at")
+  updatedAt         DateTime                 @updatedAt @map("updated_at")
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId, createdAt(sort: Desc)])
+  @@map("meeting_messages")
+}
+
+model MeetingAuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  meetingId String   @map("meeting_id") @db.Uuid
+  action    String
+  actorId   String   @map("actor_id") @db.Uuid
+  details   String   @default("")
+  at        DateTime @default(now())
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  actor   User    @relation(fields: [actorId], references: [id])
+
+  @@index([meetingId, at(sort: Desc)])
+  @@map("meeting_audit_logs")
+}
+
+model GuestParticipant {
+  id            String      @id @default(uuid()) @db.Uuid
+  meetingId     String      @map("meeting_id") @db.Uuid
+  guestId       String      @unique @map("guest_id")
+  displayName   String      @map("display_name")
+  email         String      @default("")
+  emailVerified Boolean     @default(false) @map("email_verified")
+  invitationId  String?     @map("invitation_id") @db.Uuid
+  status        GuestStatus @default(WAITING)
+  role          String      @default("GUEST")
+  permissions   Json        @default("{\"canChat\":true,\"canUseMicrophone\":true,\"canUseCamera\":true,\"canShareScreen\":false}")
+  joinedAt      DateTime?   @map("joined_at")
+  lastSeenAt    DateTime    @default(now()) @map("last_seen_at")
+  leftAt        DateTime?   @map("left_at")
+  removedAt     DateTime?   @map("removed_at")
+  blockedAt     DateTime?   @map("blocked_at")
+  tokenVersion  Int         @default(1) @map("token_version")
+  createdAt     DateTime    @default(now()) @map("created_at")
+  updatedAt     DateTime    @updatedAt @map("updated_at")
+
+  meeting    Meeting            @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  invitation MeetingInvitation? @relation(fields: [invitationId], references: [id], onDelete: SetNull)
+  sessions   GuestSession[]
+
+  @@index([meetingId, status])
+  @@index([meetingId, email])
+  @@map("guest_participants")
+}
+
+model GuestSession {
+  id                 String    @id @default(uuid()) @db.Uuid
+  guestParticipantId String    @map("guest_participant_id") @db.Uuid
+  meetingId          String    @map("meeting_id") @db.Uuid
+  tokenVersion       Int       @map("token_version")
+  expiresAt          DateTime  @map("expires_at")
+  revokedAt          DateTime? @map("revoked_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+
+  guestParticipant GuestParticipant @relation(fields: [guestParticipantId], references: [id], onDelete: Cascade)
+  meeting          Meeting          @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([guestParticipantId, tokenVersion])
+  @@map("guest_sessions")
+}
+
+// ---------------------------------------------------------------------------
+// H. Notifications
+// ---------------------------------------------------------------------------
+
+model Notification {
+  id             String           @id @default(uuid()) @db.Uuid
+  recipientId    String           @map("recipient_id") @db.Uuid
+  actorId        String?          @map("actor_id") @db.Uuid
+  type           NotificationType
+  title          String
+  body           String           @default("")
+  isRead         Boolean          @default(false) @map("is_read")
+  readAt         DateTime?        @map("read_at")
+  conversationId String?          @map("conversation_id") @db.Uuid
+  callId         String?          @map("call_id")
+  meetingId      String?          @map("meeting_id") @db.Uuid
+  createdAt      DateTime         @default(now()) @map("created_at")
+
+  recipient User  @relation("NotificationRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  actor     User? @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([recipientId, createdAt(sort: Desc)])
+  @@index([recipientId, isRead])
+  @@map("notifications")
+}

@@ -8,8 +8,11 @@
     "dev": "nodemon src/index.js",
     "start": "node src/index.js",
     "test": "node --test",
-    "db:seed": "node src/seeds/user.seed.js",
-    "db:migrate-conversations": "node src/scripts/migrateDirectMessages.js"
+    "prisma:generate": "prisma generate",
+    "prisma:migrate:dev": "prisma migrate dev",
+    "prisma:migrate:deploy": "prisma migrate deploy",
+    "db:seed": "node prisma/seed.js",
+    "db:migrate-mongo": "node src/scripts/migrateMongoToPostgres.js"
   },
   "keywords": [],
   "author": "",
@@ -18,16 +21,19 @@
   "dependencies": {
     "@clerk/express": "^2.1.23",
     "@imagekit/nodejs": "^7.7.0",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "cors": "^2.8.6",
     "cron": "^4.4.0",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "livekit-server-sdk": "^2.20.2",
-    "mongoose": "^9.6.3",
     "multer": "^2.1.1",
+    "pg": "^8.23.1",
     "socket.io": "^4.8.3"
   },
   "devDependencies": {
-    "nodemon": "^3.1.14"
+    "nodemon": "^3.1.14",
+    "prisma": "^7.10.1"
   }
 }

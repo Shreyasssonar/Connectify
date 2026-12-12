@@ -1,56 +1,71 @@
 import { useEffect, useLayoutEffect, useState } from "react";
-import { DEFAULT_THEME_PRESET_ID } from "../data/herouiThemePresets";
-import { applyThemePresetToDocument, isValidThemePreset, ThemeContext } from "./theme";
+import {
+  DEFAULT_APP_THEME_ID,
+  DEFAULT_THEME_PRESET_ID,
+} from "../data/herouiThemePresets";
+import {
+  applyAppThemeToDocument,
+  applyThemePresetToDocument,
+  getAppThemeMeta,
+  isValidAppTheme,
+  isValidThemePreset,
+  ThemeContext,
+} from "./theme";
 
-function getSystemTheme() {
-  if (typeof window === "undefined") return "light";
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
-
-function readStoredTheme() {
-  const theme = localStorage.getItem("theme");
-  if (theme === "light" || theme === "dark") return theme;
-
-  return null;
-}
-
-function applyDomTheme(theme) {
-  const root = document.documentElement;
-  root.classList.toggle("dark", theme === "dark");
-  root.setAttribute("data-theme", theme === "dark" ? "dark" : "light");
+function readStoredAppTheme() {
+  const stored = localStorage.getItem("app-theme");
+  if (stored && isValidAppTheme(stored)) return stored;
+  return DEFAULT_APP_THEME_ID;
 }
 
 function readStoredThemePreset() {
   const themePreset = localStorage.getItem("theme-preset");
   if (themePreset && isValidThemePreset(themePreset)) return themePreset;
-
   return DEFAULT_THEME_PRESET_ID;
 }
 
 export function ThemeProvider({ children }) {
-  const [theme, setThemeState] = useState(() => readStoredTheme() ?? getSystemTheme());
+  const [appTheme, setAppThemeState] = useState(readStoredAppTheme);
   const [themePreset, setThemePresetState] = useState(readStoredThemePreset);
 
-  // this applies light/dark mode
-  useLayoutEffect(() => {
-    applyDomTheme(theme);
-  }, [theme]);
+  const meta = getAppThemeMeta(appTheme);
+  const theme = meta.mode;
 
-  // this applies the theme preset, like sky, spotify, etc.
+  useLayoutEffect(() => {
+    applyAppThemeToDocument(appTheme);
+  }, [appTheme]);
+
   useLayoutEffect(() => {
     applyThemePresetToDocument(themePreset);
   }, [themePreset]);
 
-  // this stores the theme and theme preset in local storage
   useEffect(() => {
+    localStorage.setItem("app-theme", appTheme);
     localStorage.setItem("theme", theme);
     localStorage.setItem("theme-preset", themePreset);
-  }, [theme, themePreset]);
+  }, [appTheme, theme, themePreset]);
 
-  const setTheme = (next) => setThemeState(next);
+  const setAppTheme = (next) => {
+    setAppThemeState((prev) => {
+      const resolved = typeof next === "function" ? next(prev) : next;
+      return isValidAppTheme(resolved) ? resolved : DEFAULT_APP_THEME_ID;
+    });
+  };
+
+  const setTheme = (nextMode) => {
+    if (nextMode === "light") {
+      setAppThemeState((prev) =>
+        prev === "soft-lavender" ? "soft-lavender" : "arctic-minimal",
+      );
+    } else {
+      setAppThemeState((prev) =>
+        prev === "obsidian-glass" ? "obsidian-glass" : "midnight-aurora",
+      );
+    }
+  };
 
   const toggleTheme = () => {
-    setThemeState((t) => (t === "dark" ? "light" : "dark"));
+    setTheme(theme === "dark" ? "light" : "dark");
   };
 
   const setThemePreset = (next) => {
@@ -60,7 +75,15 @@ export function ThemeProvider({ children }) {
     });
   };
 
-  const value = { theme, setTheme, toggleTheme, themePreset, setThemePreset };
+  const value = {
+    theme,
+    setTheme,
+    toggleTheme,
+    appTheme,
+    setAppTheme,
+    themePreset,
+    setThemePreset,
+  };
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

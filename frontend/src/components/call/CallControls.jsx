@@ -18,7 +18,7 @@ export function CallControls({
   onEndCall,
 }) {
   return (
-    <div className="flex items-center justify-center gap-3 rounded-full border border-white/15 bg-black/50 px-5 py-3 backdrop-blur-md">
+    <div className="ca-glass-elevated flex items-center justify-center gap-3 rounded-full px-5 py-3">
       <Button
         variant={isMuted ? "danger" : "secondary"}
         isIconOnly
@@ -57,7 +57,7 @@ export function CallControls({
         isIconOnly
         aria-label="End call"
         onPress={onEndCall}
-        className="size-12 rounded-full"
+        className="size-12 rounded-full shadow-lg shadow-rose-500/30"
       >
         <PhoneOffIcon className="size-5" />
       </Button>

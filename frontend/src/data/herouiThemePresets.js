@@ -1,10 +1,67 @@
+export const APP_THEMES = [
+  {
+    id: "midnight-aurora",
+    name: "Midnight Aurora",
+    subtitle: "Default • Deep emerald glass",
+    mode: "dark",
+    preview: {
+      bg: "#061B16",
+      surface: "#12332B",
+      accent: "#6757F5",
+      secondary: "#22D3EE",
+      text: "#F4F8F6",
+    },
+  },
+  {
+    id: "arctic-minimal",
+    name: "Arctic Minimal",
+    subtitle: "Crisp light glass",
+    mode: "light",
+    preview: {
+      bg: "#F3F7FA",
+      surface: "#FFFFFF",
+      accent: "#6757F5",
+      secondary: "#369CFF",
+      text: "#0F172A",
+    },
+  },
+  {
+    id: "obsidian-glass",
+    name: "Obsidian Glass",
+    subtitle: "Dark neutral glass",
+    mode: "dark",
+    preview: {
+      bg: "#09090B",
+      surface: "#1C1C22",
+      accent: "#6757F5",
+      secondary: "#8B5CF6",
+      text: "#FAFAFA",
+    },
+  },
+  {
+    id: "soft-lavender",
+    name: "Soft Lavender",
+    subtitle: "Pastel lavender light",
+    mode: "light",
+    preview: {
+      bg: "#F4F1FF",
+      surface: "#FFFFFF",
+      accent: "#6757F5",
+      secondary: "#8B5CF6",
+      text: "#1E1B4B",
+    },
+  },
+];
+
+export const DEFAULT_APP_THEME_ID = "midnight-aurora";
+
 /** HeroUI-style accent presets (Theme Builder palette). IDs match `data-theme-preset` in CSS. */
 export const HERO_UI_THEME_PRESETS = [
   {
     id: "default",
-    label: "Default",
+    label: "Aurora Violet",
     swatch:
-      "radial-gradient(circle at 30% 25%, oklch(0.78 0.14 250), oklch(0.55 0.2 255) 55%, oklch(0.48 0.18 260))",
+      "radial-gradient(circle at 30% 25%, #8B5CF6, #6757F5 55%, #369CFF)",
   },
   {
     id: "sky",
@@ -25,46 +82,16 @@ export const HERO_UI_THEME_PRESETS = [
       "radial-gradient(circle at 30% 25%, oklch(0.92 0.1 165), oklch(0.75 0.14 160) 55%, oklch(0.62 0.12 155))",
   },
   {
-    id: "netflix",
-    label: "Netflix",
-    swatch:
-      "radial-gradient(circle at 30% 25%, oklch(0.62 0.24 25), oklch(0.48 0.22 22) 55%, oklch(0.38 0.2 18))",
-  },
-  {
-    id: "uber",
-    label: "Uber",
-    swatch:
-      "radial-gradient(circle at 30% 25%, oklch(0.45 0.02 260), oklch(0.32 0.02 265) 55%, oklch(0.22 0.02 270))",
-  },
-  {
     id: "spotify",
-    label: "Spotify",
+    label: "Emerald",
     swatch:
       "radial-gradient(circle at 30% 25%, oklch(0.78 0.22 145), oklch(0.62 0.2 145) 55%, oklch(0.48 0.18 145))",
   },
   {
-    id: "coinbase",
-    label: "Coinbase",
-    swatch:
-      "radial-gradient(circle at 30% 25%, oklch(0.58 0.2 255), oklch(0.48 0.18 260) 55%, oklch(0.42 0.16 265))",
-  },
-  {
-    id: "airbnb",
-    label: "Airbnb",
-    swatch:
-      "radial-gradient(circle at 30% 25%, oklch(0.72 0.18 15), oklch(0.58 0.2 18) 55%, oklch(0.48 0.18 22))",
-  },
-  {
     id: "discord",
-    label: "Discord",
+    label: "Indigo",
     swatch:
       "radial-gradient(circle at 30% 25%, oklch(0.58 0.2 275), oklch(0.48 0.18 275) 55%, oklch(0.4 0.16 275))",
-  },
-  {
-    id: "rabbit",
-    label: "Rabbit",
-    swatch:
-      "radial-gradient(circle at 30% 25%, oklch(0.92 0.14 85), oklch(0.78 0.18 65) 55%, oklch(0.68 0.2 55))",
   },
 ];
 

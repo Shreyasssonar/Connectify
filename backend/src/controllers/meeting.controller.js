@@ -1,8 +1,7 @@
 import crypto from "node:crypto";
-import Meeting, { MEETING_VISIBILITIES } from "../models/meeting.model.js";
-import MeetingParticipant from "../models/meetingParticipant.model.js";
-import MeetingInvitation from "../models/meetingInvitation.model.js";
-import User from "../models/user.model.js";
+import prisma from "../lib/prisma.js";
+import { MEETING_VISIBILITIES } from "../lib/constants.js";
+import { isValidId } from "../lib/id.js";
 import { getUserRoom, io } from "../lib/socket.js";
 import { revokeMeetingGuestSessions } from "../lib/guestSignaling.js";
 import {
@@ -23,18 +22,15 @@ import {
   generateMeetingCode,
   parseMeetingSchedule,
 } from "../lib/meetingHelpers.js";
-import { isValidObjectId } from "./conversation.controller.js";
 
 const meetingCreateLimiter = new SlidingWindowRateLimiter({ maxRequests: 20, windowMs: 60_000 });
 const meetingInviteLimiter = new SlidingWindowRateLimiter({ maxRequests: 30, windowMs: 60_000 });
 
 async function emitToMeetingParticipants(meetingId, event, payload, extraUserIds = []) {
-  const participants = await MeetingParticipant.find({
-    meetingId,
-    status: { $ne: "REMOVED" },
-  })
-    .select("userId")
-    .lean();
+  const participants = await prisma.meetingParticipant.findMany({
+    where: { meetingId, status: { not: "REMOVED" } },
+    select: { userId: true },
+  });
 
   const rooms = Array.from(
     new Set([
@@ -48,25 +44,29 @@ async function emitToMeetingParticipants(meetingId, event, payload, extraUserIds
   }
 }
 
-async function formatMeetingDetails(meetingDoc, viewerUserId) {
-  const meeting = meetingDoc.toObject ? meetingDoc.toObject() : { ...meetingDoc };
-  const [host, participantDocs] = await Promise.all([
-    User.findById(meeting.hostId).select("_id fullName profilePic").lean(),
-    MeetingParticipant.find({ meetingId: meeting._id })
-      .populate("userId", "_id fullName email profilePic")
-      .lean(),
+async function formatMeetingDetails(meeting, viewerUserId) {
+  const meetingId = meeting.id || meeting._id;
+  const [host, participantRows] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: meeting.hostId },
+      select: { id: true, fullName: true, profilePic: true },
+    }),
+    prisma.meetingParticipant.findMany({
+      where: { meetingId },
+      include: {
+        user: { select: { id: true, fullName: true, email: true, profilePic: true } },
+      },
+    }),
   ]);
 
-  const myParticipant = participantDocs.find(
-    (p) => String(p.userId?._id || p.userId) === String(viewerUserId),
-  );
+  const myParticipant = participantRows.find((p) => String(p.userId) === String(viewerUserId));
   const canSeeEmails = myParticipant?.role === "HOST" || myParticipant?.role === "CO_HOST";
 
-  const participants = participantDocs.map((p) => {
-    const user = p.userId || {};
+  const participants = participantRows.map((p) => {
+    const user = p.user || {};
     return {
-      _id: p._id,
-      userId: user._id || p.userId,
+      _id: p.id,
+      userId: user.id || p.userId,
       fullName: user.fullName || "User",
       profilePic: user.profilePic || "",
       ...(canSeeEmails ? { email: user.email || "" } : {}),
@@ -80,7 +80,8 @@ async function formatMeetingDetails(meetingDoc, viewerUserId) {
 
   return {
     ...meeting,
-    host,
+    _id: meetingId,
+    host: host ? { _id: host.id, fullName: host.fullName, profilePic: host.profilePic || "" } : null,
     participants,
     participantCount: participants.filter((p) => p.status !== "REMOVED").length,
     myRole: myParticipant?.role || null,
@@ -89,34 +90,36 @@ async function formatMeetingDetails(meetingDoc, viewerUserId) {
 }
 
 async function inviteUsersAndEmails({ meeting, actor, userIds = [], emails = [] }) {
+  const meetingId = meeting.id || meeting._id;
+  const actorId = String(actor._id);
   const validUserIds = [...new Set(userIds.map((id) => String(id).trim()).filter(Boolean))].filter(
-    (id) => isValidObjectId(id) && id !== String(actor._id),
+    (id) => isValidId(id) && id !== actorId,
   );
 
   const addedParticipants = [];
   if (validUserIds.length > 0) {
-    const users = await User.find({ _id: { $in: validUserIds } })
-      .select("_id fullName profilePic")
-      .lean();
+    const users = await prisma.user.findMany({
+      where: { id: { in: validUserIds } },
+      select: { id: true, fullName: true, profilePic: true },
+    });
 
     for (const u of users) {
-      const existing = await MeetingParticipant.findOne({
-        meetingId: meeting._id,
-        userId: u._id,
-      }).lean();
+      const existing = await prisma.meetingParticipant.findUnique({
+        where: { meetingId_userId: { meetingId, userId: u.id } },
+      });
 
       if (!existing || existing.status === "REMOVED") {
-        await MeetingParticipant.updateOne(
-          { meetingId: meeting._id, userId: u._id },
-          {
-            $set: {
-              role: "PARTICIPANT",
-              status: "INVITED",
-              invitedBy: actor._id,
-            },
+        await prisma.meetingParticipant.upsert({
+          where: { meetingId_userId: { meetingId, userId: u.id } },
+          update: { role: "PARTICIPANT", status: "INVITED", invitedById: actorId },
+          create: {
+            meetingId,
+            userId: u.id,
+            role: "PARTICIPANT",
+            status: "INVITED",
+            invitedById: actorId,
           },
-          { upsert: true },
-        );
+        });
         addedParticipants.push(u);
       }
     }
@@ -139,18 +142,20 @@ async function inviteUsersAndEmails({ meeting, actor, userIds = [], emails = [] 
     const rawToken = crypto.randomBytes(24).toString("base64url");
     const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
 
-    const inv = await MeetingInvitation.create({
-      meetingId: meeting._id,
-      invitedBy: actor._id,
-      email,
-      tokenHash,
-      expiresAt,
-      status: "PENDING",
-      emailDeliveryStatus: "NOT_CONFIGURED",
+    const inv = await prisma.meetingInvitation.create({
+      data: {
+        meetingId,
+        invitedById: actorId,
+        email,
+        tokenHash,
+        expiresAt,
+        status: "PENDING",
+        emailDeliveryStatus: "NOT_CONFIGURED",
+      },
     });
 
     emailInvitations.push({
-      _id: inv._id,
+      _id: inv.id,
       email: inv.email,
       emailDeliveryStatus: inv.emailDeliveryStatus,
       shareLink: meeting.meetingLink,
@@ -158,8 +163,8 @@ async function inviteUsersAndEmails({ meeting, actor, userIds = [], emails = [] 
   }
 
   for (const u of addedParticipants) {
-    io.to(getUserRoom(u._id)).emit("meeting:invitation-received", {
-      meetingId: String(meeting._id),
+    io.to(getUserRoom(u.id)).emit("meeting:invitation-received", {
+      meetingId: String(meetingId),
       title: meeting.title,
       meetingCode: meeting.meetingCode,
       meetingLink: meeting.meetingLink,
@@ -175,7 +180,8 @@ async function inviteUsersAndEmails({ meeting, actor, userIds = [], emails = [] 
 export async function createInstantMeeting(req, res) {
   try {
     const host = req.user;
-    if (!meetingCreateLimiter.isAllowed(String(host._id))) {
+    const hostId = String(host._id);
+    if (!meetingCreateLimiter.isAllowed(hostId)) {
       return res.status(429).json({ message: "Too many meeting requests; please wait" });
     }
 
@@ -186,15 +192,16 @@ export async function createInstantMeeting(req, res) {
     const description =
       typeof req.body?.description === "string" ? req.body.description.trim().slice(0, 1000) : "";
 
-    // Guard against accidental double-click duplicate creation within 5 seconds
-    const recentDuplicate = await Meeting.findOne({
-      hostId: host._id,
-      status: "LIVE",
-      title,
-      createdAt: { $gte: new Date(Date.now() - 5000) },
+    const recentDuplicate = await prisma.meeting.findFirst({
+      where: {
+        hostId,
+        status: "LIVE",
+        title,
+        createdAt: { gte: new Date(Date.now() - 5000) },
+      },
     });
     if (recentDuplicate) {
-      const formatted = await formatMeetingDetails(recentDuplicate, host._id);
+      const formatted = await formatMeetingDetails(recentDuplicate, hostId);
       return res.status(200).json(formatted);
     }
 
@@ -202,26 +209,43 @@ export async function createInstantMeeting(req, res) {
     const meetingCode = generateMeetingCode();
     const meetingLink = buildMeetingLink(meetingCode);
 
-    const meeting = await Meeting.create({
-      title,
-      description,
-      hostId: host._id,
-      meetingCode,
-      meetingLink,
-      scheduledStartAt: now,
-      actualStartedAt: now,
-      timezone: typeof req.body?.timezone === "string" ? req.body.timezone : "UTC",
-      status: "LIVE",
-      visibility: "INVITE_ONLY",
-      auditLog: [{ action: "CREATED", actorId: host._id, at: now, details: "Instant meeting started" }],
-    });
+    const meeting = await prisma.$transaction(async (tx) => {
+      const created = await tx.meeting.create({
+        data: {
+          title,
+          description,
+          hostId,
+          meetingCode,
+          meetingLink,
+          scheduledStartAt: now,
+          actualStartedAt: now,
+          timezone: typeof req.body?.timezone === "string" ? req.body.timezone : "UTC",
+          status: "LIVE",
+          visibility: "INVITE_ONLY",
+        },
+      });
 
-    await MeetingParticipant.create({
-      meetingId: meeting._id,
-      userId: host._id,
-      role: "HOST",
-      status: "JOINED",
-      joinedAt: now,
+      await tx.meetingParticipant.create({
+        data: {
+          meetingId: created.id,
+          userId: hostId,
+          role: "HOST",
+          status: "JOINED",
+          joinedAt: now,
+        },
+      });
+
+      await tx.meetingAuditLog.create({
+        data: {
+          meetingId: created.id,
+          action: "CREATED",
+          actorId: hostId,
+          details: "Instant meeting started",
+          at: now,
+        },
+      });
+
+      return created;
     });
 
     if (Array.isArray(req.body?.inviteeIds) || Array.isArray(req.body?.inviteeEmails)) {
@@ -233,11 +257,11 @@ export async function createInstantMeeting(req, res) {
       });
     }
 
-    const formatted = await formatMeetingDetails(meeting, host._id);
-    if (meeting.livekitRoomName === undefined) {
+    const formatted = await formatMeetingDetails(meeting, hostId);
+    if (!meeting.livekitRoomName) {
       await ensureMeetingLiveKitRoom(meeting).catch(() => {});
     }
-    await emitToMeetingParticipants(meeting._id, "meeting:created", formatted);
+    await emitToMeetingParticipants(meeting.id, "meeting:created", formatted);
 
     return res.status(201).json(formatted);
   } catch (error) {
@@ -249,7 +273,8 @@ export async function createInstantMeeting(req, res) {
 export async function createScheduledMeeting(req, res) {
   try {
     const host = req.user;
-    if (!meetingCreateLimiter.isAllowed(String(host._id))) {
+    const hostId = String(host._id);
+    if (!meetingCreateLimiter.isAllowed(hostId)) {
       return res.status(429).json({ message: "Too many meeting requests; please wait" });
     }
 
@@ -282,31 +307,48 @@ export async function createScheduledMeeting(req, res) {
     const meetingLink = buildMeetingLink(meetingCode);
     const now = new Date();
 
-    const meeting = await Meeting.create({
-      title,
-      description,
-      hostId: host._id,
-      meetingCode,
-      meetingLink,
-      scheduledStartAt: parsedSchedule.startUtc,
-      scheduledEndAt: parsedSchedule.endUtc,
-      timezone: parsedSchedule.timezone,
-      status: "SCHEDULED",
-      visibility,
-      settings: {
-        allowEarlyJoinMinutes: req.body?.settings?.allowEarlyJoinMinutes ?? 15,
-        allowCoHostsToInvite: req.body?.settings?.allowCoHostsToInvite ?? true,
-        allowCoHostsToEdit: req.body?.settings?.allowCoHostsToEdit ?? true,
-        reminderMinutesBefore: req.body?.settings?.reminderMinutesBefore ?? 10,
-      },
-      auditLog: [{ action: "CREATED", actorId: host._id, at: now, details: "Scheduled meeting" }],
-    });
+    const meeting = await prisma.$transaction(async (tx) => {
+      const created = await tx.meeting.create({
+        data: {
+          title,
+          description,
+          hostId,
+          meetingCode,
+          meetingLink,
+          scheduledStartAt: parsedSchedule.startUtc,
+          scheduledEndAt: parsedSchedule.endUtc,
+          timezone: parsedSchedule.timezone,
+          status: "SCHEDULED",
+          visibility,
+          settings: {
+            allowEarlyJoinMinutes: req.body?.settings?.allowEarlyJoinMinutes ?? 15,
+            allowCoHostsToInvite: req.body?.settings?.allowCoHostsToInvite ?? true,
+            allowCoHostsToEdit: req.body?.settings?.allowCoHostsToEdit ?? true,
+            reminderMinutesBefore: req.body?.settings?.reminderMinutesBefore ?? 10,
+          },
+        },
+      });
 
-    await MeetingParticipant.create({
-      meetingId: meeting._id,
-      userId: host._id,
-      role: "HOST",
-      status: "ACCEPTED",
+      await tx.meetingParticipant.create({
+        data: {
+          meetingId: created.id,
+          userId: hostId,
+          role: "HOST",
+          status: "ACCEPTED",
+        },
+      });
+
+      await tx.meetingAuditLog.create({
+        data: {
+          meetingId: created.id,
+          action: "CREATED",
+          actorId: hostId,
+          details: "Scheduled meeting",
+          at: now,
+        },
+      });
+
+      return created;
     });
 
     const inviteResult = await inviteUsersAndEmails({
@@ -316,11 +358,11 @@ export async function createScheduledMeeting(req, res) {
       emails: req.body?.inviteeEmails || [],
     });
 
-    const formatted = await formatMeetingDetails(meeting, host._id);
-    if (meeting.livekitRoomName === undefined) {
+    const formatted = await formatMeetingDetails(meeting, hostId);
+    if (!meeting.livekitRoomName) {
       await ensureMeetingLiveKitRoom(meeting).catch(() => {});
     }
-    await emitToMeetingParticipants(meeting._id, "meeting:created", formatted);
+    await emitToMeetingParticipants(meeting.id, "meeting:created", formatted);
 
     return res.status(201).json({
       ...formatted,
@@ -334,16 +376,16 @@ export async function createScheduledMeeting(req, res) {
 
 export async function getMeetings(req, res) {
   try {
-    const userId = req.user._id;
+    const userId = String(req.user._id);
     const filterType = typeof req.query.filter === "string" ? req.query.filter : "upcoming";
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
     const skip = (page - 1) * limit;
 
-    const myParticipations = await MeetingParticipant.find({
-      userId,
-      status: { $ne: "REMOVED" },
-    }).lean();
+    const myParticipations = await prisma.meetingParticipant.findMany({
+      where: { userId, status: { not: "REMOVED" } },
+      select: { meetingId: true },
+    });
 
     if (myParticipations.length === 0) {
       return res.status(200).json({
@@ -353,27 +395,31 @@ export async function getMeetings(req, res) {
     }
 
     const meetingIds = myParticipations.map((p) => p.meetingId);
-    const query = { _id: { $in: meetingIds } };
+    const where = { id: { in: meetingIds } };
 
     if (filterType === "upcoming") {
-      query.status = { $in: ["SCHEDULED", "LIVE"] };
+      where.status = { in: ["SCHEDULED", "LIVE"] };
     } else if (filterType === "past") {
-      query.status = { $in: ["ENDED", "EXPIRED"] };
+      where.status = { in: ["ENDED", "EXPIRED"] };
     } else if (filterType === "cancelled") {
-      query.status = "CANCELLED";
+      where.status = "CANCELLED";
     } else if (filterType === "hosted") {
-      query.hostId = userId;
+      where.hostId = userId;
     } else if (filterType === "invited") {
-      query.hostId = { $ne: userId };
+      where.hostId = { not: userId };
     }
 
     const [total, meetings] = await Promise.all([
-      Meeting.countDocuments(query),
-      Meeting.find(query)
-        .sort({ scheduledStartAt: filterType === "upcoming" ? 1 : -1, createdAt: -1 })
-        .skip(skip)
-        .limit(limit)
-        .lean(),
+      prisma.meeting.count({ where }),
+      prisma.meeting.findMany({
+        where,
+        orderBy: [
+          { scheduledStartAt: filterType === "upcoming" ? "asc" : "desc" },
+          { createdAt: "desc" },
+        ],
+        skip,
+        take: limit,
+      }),
     ]);
 
     const formatted = await Promise.all(meetings.map((m) => formatMeetingDetails(m, userId)));
@@ -396,15 +442,17 @@ export async function getMeetingHistory(req, res) {
 export async function getMeetingById(req, res) {
   try {
     const { meetingId } = req.params;
-    const userId = req.user._id;
+    const userId = String(req.user._id);
 
-    if (!isValidObjectId(meetingId)) {
+    if (!isValidId(meetingId)) {
       return res.status(400).json({ message: "Invalid meeting ID" });
     }
 
     const [meeting, participant] = await Promise.all([
-      Meeting.findById(meetingId),
-      MeetingParticipant.findOne({ meetingId, userId, status: { $ne: "REMOVED" } }),
+      prisma.meeting.findUnique({ where: { id: meetingId } }),
+      prisma.meetingParticipant.findFirst({
+        where: { meetingId, userId, status: { not: "REMOVED" } },
+      }),
     ]);
 
     if (!meeting) return res.status(404).json({ message: "Meeting not found" });
@@ -421,9 +469,9 @@ export async function getMeetingById(req, res) {
 export async function validateJoinByCode(req, res) {
   try {
     const code = typeof req.params.meetingCode === "string" ? req.params.meetingCode.trim() : "";
-    const userId = req.user._id;
+    const userId = String(req.user._id);
 
-    const meeting = await Meeting.findOne({ meetingCode: code });
+    const meeting = await prisma.meeting.findUnique({ where: { meetingCode: code } });
     if (!meeting) {
       return res.status(404).json({ message: "Invalid meeting link or code" });
     }
@@ -438,11 +486,18 @@ export async function validateJoinByCode(req, res) {
       return res.status(410).json({ message: "This meeting has expired", status: "EXPIRED" });
     }
 
-    const participant = await MeetingParticipant.findOne({ meetingId: meeting._id, userId }).lean();
+    const participant = await prisma.meetingParticipant.findUnique({
+      where: { meetingId_userId: { meetingId: meeting.id, userId } },
+    });
     if (participant?.status === "REMOVED") {
       return res.status(403).json({ message: "You were removed from this meeting" });
     }
-    if (meeting.isLocked && participant?.status !== "JOINED" && participant?.role !== "HOST" && participant?.role !== "CO_HOST") {
+    if (
+      meeting.isLocked &&
+      participant?.status !== "JOINED" &&
+      participant?.role !== "HOST" &&
+      participant?.role !== "CO_HOST"
+    ) {
       return res.status(403).json({ message: "Meeting is locked by the host", status: "LOCKED" });
     }
 
@@ -474,15 +529,17 @@ export async function validateJoinByCode(req, res) {
 export async function updateMeeting(req, res) {
   try {
     const { meetingId } = req.params;
-    const actor = req.user;
+    const actorId = String(req.user._id);
 
-    if (!isValidObjectId(meetingId)) {
+    if (!isValidId(meetingId)) {
       return res.status(400).json({ message: "Invalid meeting ID" });
     }
 
     const [meeting, participant] = await Promise.all([
-      Meeting.findById(meetingId),
-      MeetingParticipant.findOne({ meetingId, userId: actor._id, status: { $ne: "REMOVED" } }),
+      prisma.meeting.findUnique({ where: { id: meetingId } }),
+      prisma.meetingParticipant.findFirst({
+        where: { meetingId, userId: actorId, status: { not: "REMOVED" } },
+      }),
     ]);
 
     if (!meeting) return res.status(404).json({ message: "Meeting not found" });
@@ -493,16 +550,17 @@ export async function updateMeeting(req, res) {
       return res.status(400).json({ message: `Cannot edit a ${meeting.status.toLowerCase()} meeting` });
     }
 
+    const data = {};
     if (req.body?.title !== undefined) {
       const nextTitle = String(req.body.title || "").trim();
       if (!nextTitle || nextTitle.length > 140) {
         return res.status(400).json({ message: "Title must be between 1 and 140 characters" });
       }
-      meeting.title = nextTitle;
+      data.title = nextTitle;
     }
 
     if (req.body?.description !== undefined) {
-      meeting.description = String(req.body.description || "").trim().slice(0, 1000);
+      data.description = String(req.body.description || "").trim().slice(0, 1000);
     }
 
     if (
@@ -523,27 +581,26 @@ export async function updateMeeting(req, res) {
       if (parsed.error) {
         return res.status(400).json({ message: parsed.error });
       }
-      meeting.scheduledStartAt = parsed.startUtc;
-      meeting.scheduledEndAt = parsed.endUtc;
-      meeting.timezone = parsed.timezone;
-      meeting.reminderSentAt = null;
+      data.scheduledStartAt = parsed.startUtc;
+      data.scheduledEndAt = parsed.endUtc;
+      data.timezone = parsed.timezone;
+      data.reminderSentAt = null;
     }
 
-    meeting.auditLog.push({
-      action: "UPDATED",
-      actorId: actor._id,
-      at: new Date(),
-      details: "Meeting details updated",
-    });
-    await meeting.save();
+    const [updated] = await prisma.$transaction([
+      prisma.meeting.update({ where: { id: meetingId }, data }),
+      prisma.meetingAuditLog.create({
+        data: {
+          meetingId,
+          action: "UPDATED",
+          actorId,
+          details: "Meeting details updated",
+        },
+      }),
+    ]);
 
-    const formatted = await formatMeetingDetails(meeting, actor._id);
-    const targetIdentity = buildUserLiveKitIdentity(targetUserId);
-    if (meeting.livekitRoomName) {
-      await disconnectLiveKitParticipant(meeting.livekitRoomName, targetIdentity);
-    }
-    await clearActiveScreenShareIfOwned(meeting, targetIdentity);
-    await emitToMeetingParticipants(meeting._id, "meeting:updated", formatted);
+    const formatted = await formatMeetingDetails(updated, actorId);
+    await emitToMeetingParticipants(updated.id, "meeting:updated", formatted);
     return res.status(200).json(formatted);
   } catch (error) {
     console.error("Error in updateMeeting:", error.message);
@@ -555,17 +612,20 @@ export async function inviteParticipants(req, res) {
   try {
     const { meetingId } = req.params;
     const actor = req.user;
+    const actorId = String(actor._id);
 
-    if (!meetingInviteLimiter.isAllowed(String(actor._id))) {
+    if (!meetingInviteLimiter.isAllowed(actorId)) {
       return res.status(429).json({ message: "Too many invitation requests" });
     }
-    if (!isValidObjectId(meetingId)) {
+    if (!isValidId(meetingId)) {
       return res.status(400).json({ message: "Invalid meeting ID" });
     }
 
     const [meeting, participant] = await Promise.all([
-      Meeting.findById(meetingId),
-      MeetingParticipant.findOne({ meetingId, userId: actor._id, status: { $ne: "REMOVED" } }),
+      prisma.meeting.findUnique({ where: { id: meetingId } }),
+      prisma.meetingParticipant.findFirst({
+        where: { meetingId, userId: actorId, status: { not: "REMOVED" } },
+      }),
     ]);
 
     if (!meeting) return res.status(404).json({ message: "Meeting not found" });
@@ -583,13 +643,8 @@ export async function inviteParticipants(req, res) {
       emails: req.body?.emails || [],
     });
 
-    const formatted = await formatMeetingDetails(meeting, actor._id);
-    const targetIdentity = buildUserLiveKitIdentity(targetUserId);
-    if (meeting.livekitRoomName) {
-      await disconnectLiveKitParticipant(meeting.livekitRoomName, targetIdentity);
-    }
-    await clearActiveScreenShareIfOwned(meeting, targetIdentity);
-    await emitToMeetingParticipants(meeting._id, "meeting:updated", formatted);
+    const formatted = await formatMeetingDetails(meeting, actorId);
+    await emitToMeetingParticipants(meeting.id, "meeting:updated", formatted);
 
     return res.status(200).json({
       meeting: formatted,
@@ -612,23 +667,27 @@ export async function declineMeetingInvitation(req, res) {
 async function respondToInvitation(req, res, nextStatus) {
   try {
     const { meetingId } = req.params;
-    const userId = req.user._id;
+    const userId = String(req.user._id);
 
-    if (!isValidObjectId(meetingId)) {
+    if (!isValidId(meetingId)) {
       return res.status(400).json({ message: "Invalid meeting ID" });
     }
 
-    const participant = await MeetingParticipant.findOne({ meetingId, userId });
+    const participant = await prisma.meetingParticipant.findUnique({
+      where: { meetingId_userId: { meetingId, userId } },
+    });
     if (!participant || participant.status === "REMOVED") {
       return res.status(404).json({ message: "Meeting invitation not found" });
     }
 
-    participant.status = nextStatus;
-    await participant.save();
+    await prisma.meetingParticipant.update({
+      where: { id: participant.id },
+      data: { status: nextStatus },
+    });
 
     await emitToMeetingParticipants(meetingId, "meeting:invitation-updated", {
       meetingId: String(meetingId),
-      userId: String(userId),
+      userId,
       status: nextStatus,
     });
 
@@ -642,24 +701,31 @@ async function respondToInvitation(req, res, nextStatus) {
 export async function joinMeeting(req, res) {
   try {
     const { meetingId } = req.params;
-    const userId = req.user._id;
+    const userId = String(req.user._id);
 
-    if (!isValidObjectId(meetingId)) {
+    if (!isValidId(meetingId)) {
       return res.status(400).json({ message: "Invalid meeting ID" });
     }
 
-    const meeting = await Meeting.findById(meetingId);
+    let meeting = await prisma.meeting.findUnique({ where: { id: meetingId } });
     if (!meeting) return res.status(404).json({ message: "Meeting not found" });
 
     if (["ENDED", "CANCELLED", "EXPIRED"].includes(meeting.status)) {
       return res.status(410).json({ message: `Meeting is ${meeting.status.toLowerCase()}` });
     }
 
-    let participant = await MeetingParticipant.findOne({ meetingId, userId });
+    let participant = await prisma.meetingParticipant.findUnique({
+      where: { meetingId_userId: { meetingId, userId } },
+    });
     if (participant?.status === "REMOVED") {
       return res.status(403).json({ message: "You were removed from this meeting" });
     }
-    if (meeting.isLocked && participant?.status !== "JOINED" && participant?.role !== "HOST" && participant?.role !== "CO_HOST") {
+    if (
+      meeting.isLocked &&
+      participant?.status !== "JOINED" &&
+      participant?.role !== "HOST" &&
+      participant?.role !== "CO_HOST"
+    ) {
       return res.status(403).json({ message: "Meeting is locked by the host" });
     }
 
@@ -668,27 +734,32 @@ export async function joinMeeting(req, res) {
     }
 
     const now = new Date();
-    if (!participant) {
-      participant = await MeetingParticipant.create({
+    participant = await prisma.meetingParticipant.upsert({
+      where: { meetingId_userId: { meetingId, userId } },
+      update: { status: "JOINED", joinedAt: now, leftAt: null },
+      create: {
         meetingId,
         userId,
         role: "PARTICIPANT",
         status: "JOINED",
         joinedAt: now,
-      });
-    } else {
-      participant.status = "JOINED";
-      participant.joinedAt = now;
-      participant.leftAt = null;
-      await participant.save();
-    }
+      },
+    });
 
     let becameLive = false;
-    if (meeting.status === "SCHEDULED" && (participant.role === "HOST" || participant.role === "CO_HOST")) {
-      meeting.status = "LIVE";
-      meeting.actualStartedAt = meeting.actualStartedAt || now;
-      meeting.auditLog.push({ action: "STARTED", actorId: userId, at: now });
-      await meeting.save();
+    if (
+      meeting.status === "SCHEDULED" &&
+      (participant.role === "HOST" || participant.role === "CO_HOST")
+    ) {
+      [meeting] = await prisma.$transaction([
+        prisma.meeting.update({
+          where: { id: meetingId },
+          data: { status: "LIVE", actualStartedAt: meeting.actualStartedAt || now },
+        }),
+        prisma.meetingAuditLog.create({
+          data: { meetingId, action: "STARTED", actorId: userId, at: now },
+        }),
+      ]);
       becameLive = true;
     }
 
@@ -698,7 +769,7 @@ export async function joinMeeting(req, res) {
     }
     await emitToMeetingParticipants(meetingId, "meeting:participant-joined", {
       meetingId: String(meetingId),
-      userId: String(userId),
+      userId,
       meeting: formatted,
     });
 
@@ -712,13 +783,15 @@ export async function joinMeeting(req, res) {
 export async function leaveMeeting(req, res) {
   try {
     const { meetingId } = req.params;
-    const userId = req.user._id;
+    const userId = String(req.user._id);
 
-    if (!isValidObjectId(meetingId)) {
+    if (!isValidId(meetingId)) {
       return res.status(400).json({ message: "Invalid meeting ID" });
     }
 
-    const participant = await MeetingParticipant.findOne({ meetingId, userId });
+    const participant = await prisma.meetingParticipant.findUnique({
+      where: { meetingId_userId: { meetingId, userId } },
+    });
     if (!participant || participant.status === "REMOVED") {
       return res.status(404).json({ message: "Participant record not found" });
     }
@@ -728,15 +801,18 @@ export async function leaveMeeting(req, res) {
       ? Math.max(0, Math.round((now.getTime() - new Date(participant.joinedAt).getTime()) / 1000))
       : 0;
 
-    participant.status = "LEFT";
-    participant.leftAt = now;
-    participant.attendanceDurationSeconds =
-      (participant.attendanceDurationSeconds || 0) + sessionSeconds;
-    await participant.save();
+    await prisma.meetingParticipant.update({
+      where: { id: participant.id },
+      data: {
+        status: "LEFT",
+        leftAt: now,
+        attendanceDurationSeconds: (participant.attendanceDurationSeconds || 0) + sessionSeconds,
+      },
+    });
 
     await emitToMeetingParticipants(meetingId, "meeting:participant-left", {
       meetingId: String(meetingId),
-      userId: String(userId),
+      userId,
       leftAt: now,
     });
 
@@ -750,20 +826,24 @@ export async function leaveMeeting(req, res) {
 export async function updateParticipantRole(req, res) {
   try {
     const { meetingId, userId: targetUserId } = req.params;
-    const actor = req.user;
+    const actorId = String(req.user._id);
     const nextRole = req.body?.role;
 
     if (!["CO_HOST", "PARTICIPANT"].includes(nextRole)) {
       return res.status(400).json({ message: "Role must be CO_HOST or PARTICIPANT" });
     }
-    if (!isValidObjectId(meetingId) || !isValidObjectId(targetUserId)) {
+    if (!isValidId(meetingId) || !isValidId(targetUserId)) {
       return res.status(400).json({ message: "Invalid ID" });
     }
 
     const [meeting, actorParticipant, targetParticipant] = await Promise.all([
-      Meeting.findById(meetingId),
-      MeetingParticipant.findOne({ meetingId, userId: actor._id }),
-      MeetingParticipant.findOne({ meetingId, userId: targetUserId }),
+      prisma.meeting.findUnique({ where: { id: meetingId } }),
+      prisma.meetingParticipant.findUnique({
+        where: { meetingId_userId: { meetingId, userId: actorId } },
+      }),
+      prisma.meetingParticipant.findUnique({
+        where: { meetingId_userId: { meetingId, userId: targetUserId } },
+      }),
     ]);
 
     if (!meeting) return res.status(404).json({ message: "Meeting not found" });
@@ -777,31 +857,30 @@ export async function updateParticipantRole(req, res) {
       return res.status(400).json({ message: "Cannot change host role" });
     }
 
-    targetParticipant.role = nextRole;
-    await targetParticipant.save();
+    const [updatedTarget] = await prisma.$transaction([
+      prisma.meetingParticipant.update({
+        where: { id: targetParticipant.id },
+        data: { role: nextRole },
+      }),
+      prisma.meetingAuditLog.create({
+        data: {
+          meetingId,
+          action: "ROLE_CHANGED",
+          actorId,
+          details: `${targetUserId} -> ${nextRole}`,
+        },
+      }),
+    ]);
 
     if (meeting.livekitRoomName && hasLiveKitConfig()) {
       await updateLiveKitParticipantPermissions(
         meeting.livekitRoomName,
         buildUserLiveKitIdentity(targetUserId),
-        computeEffectiveUserPermissions(meeting, targetParticipant),
+        computeEffectiveUserPermissions(meeting, updatedTarget),
       ).catch(() => {});
     }
 
-    meeting.auditLog.push({
-      action: "ROLE_CHANGED",
-      actorId: actor._id,
-      at: new Date(),
-      details: `${targetUserId} -> ${nextRole}`,
-    });
-    await meeting.save();
-
-    const formatted = await formatMeetingDetails(meeting, actor._id);
-    const targetIdentity = buildUserLiveKitIdentity(targetUserId);
-    if (meeting.livekitRoomName) {
-      await disconnectLiveKitParticipant(meeting.livekitRoomName, targetIdentity);
-    }
-    await clearActiveScreenShareIfOwned(meeting, targetIdentity);
+    const formatted = await formatMeetingDetails(meeting, actorId);
     await emitToMeetingParticipants(meetingId, "meeting:participant-role-updated", {
       meetingId: String(meetingId),
       userId: String(targetUserId),
@@ -819,20 +898,27 @@ export async function updateParticipantRole(req, res) {
 export async function removeParticipant(req, res) {
   try {
     const { meetingId, userId: targetUserId } = req.params;
-    const actor = req.user;
+    const actorId = String(req.user._id);
 
-    if (!isValidObjectId(meetingId) || !isValidObjectId(targetUserId)) {
+    if (!isValidId(meetingId) || !isValidId(targetUserId)) {
       return res.status(400).json({ message: "Invalid ID" });
     }
 
     const [meeting, actorParticipant, targetParticipant] = await Promise.all([
-      Meeting.findById(meetingId),
-      MeetingParticipant.findOne({ meetingId, userId: actor._id }),
-      MeetingParticipant.findOne({ meetingId, userId: targetUserId }),
+      prisma.meeting.findUnique({ where: { id: meetingId } }),
+      prisma.meetingParticipant.findUnique({
+        where: { meetingId_userId: { meetingId, userId: actorId } },
+      }),
+      prisma.meetingParticipant.findUnique({
+        where: { meetingId_userId: { meetingId, userId: targetUserId } },
+      }),
     ]);
 
     if (!meeting) return res.status(404).json({ message: "Meeting not found" });
-    if (!actorParticipant || (actorParticipant.role !== "HOST" && actorParticipant.role !== "CO_HOST")) {
+    if (
+      !actorParticipant ||
+      (actorParticipant.role !== "HOST" && actorParticipant.role !== "CO_HOST")
+    ) {
       return res.status(403).json({ message: "Not authorized to remove participants" });
     }
     if (!targetParticipant || targetParticipant.status === "REMOVED") {
@@ -845,19 +931,22 @@ export async function removeParticipant(req, res) {
       return res.status(403).json({ message: "Co-hosts cannot remove other co-hosts" });
     }
 
-    targetParticipant.status = "REMOVED";
-    targetParticipant.leftAt = new Date();
-    await targetParticipant.save();
+    await prisma.$transaction([
+      prisma.meetingParticipant.update({
+        where: { id: targetParticipant.id },
+        data: { status: "REMOVED", leftAt: new Date() },
+      }),
+      prisma.meetingAuditLog.create({
+        data: {
+          meetingId,
+          action: "PARTICIPANT_REMOVED",
+          actorId,
+          details: String(targetUserId),
+        },
+      }),
+    ]);
 
-    meeting.auditLog.push({
-      action: "PARTICIPANT_REMOVED",
-      actorId: actor._id,
-      at: new Date(),
-      details: String(targetUserId),
-    });
-    await meeting.save();
-
-    const formatted = await formatMeetingDetails(meeting, actor._id);
+    const formatted = await formatMeetingDetails(meeting, actorId);
     const targetIdentity = buildUserLiveKitIdentity(targetUserId);
     if (meeting.livekitRoomName) {
       await disconnectLiveKitParticipant(meeting.livekitRoomName, targetIdentity);
@@ -888,16 +977,16 @@ export async function cancelMeeting(req, res) {
 async function finishMeeting(req, res, targetStatus) {
   try {
     const { meetingId } = req.params;
-    const actor = req.user;
+    const actorId = String(req.user._id);
 
-    if (!isValidObjectId(meetingId)) {
+    if (!isValidId(meetingId)) {
       return res.status(400).json({ message: "Invalid meeting ID" });
     }
 
-    const meeting = await Meeting.findById(meetingId);
+    const meeting = await prisma.meeting.findUnique({ where: { id: meetingId } });
     if (!meeting) return res.status(404).json({ message: "Meeting not found" });
 
-    if (String(meeting.hostId) !== String(actor._id)) {
+    if (String(meeting.hostId) !== actorId) {
       return res.status(403).json({ message: "Only the meeting host can end or cancel a meeting" });
     }
 
@@ -906,38 +995,39 @@ async function finishMeeting(req, res, targetStatus) {
     }
 
     const now = new Date();
-    meeting.status = targetStatus;
-    meeting.actualEndedAt = now;
-    meeting.auditLog.push({
-      action: targetStatus,
-      actorId: actor._id,
-      at: now,
-    });
-    await meeting.save();
-
-    const joinedParticipants = await MeetingParticipant.find({
-      meetingId,
-      status: "JOINED",
+    const joinedParticipants = await prisma.meetingParticipant.findMany({
+      where: { meetingId, status: "JOINED" },
     });
 
-    await Promise.all(
-      joinedParticipants.map((p) => {
+    const [updatedMeeting] = await prisma.$transaction([
+      prisma.meeting.update({
+        where: { id: meetingId },
+        data: { status: targetStatus, actualEndedAt: now },
+      }),
+      prisma.meetingAuditLog.create({
+        data: { meetingId, action: targetStatus, actorId, at: now },
+      }),
+      ...joinedParticipants.map((p) => {
         const extra = p.joinedAt
           ? Math.max(0, Math.round((now.getTime() - new Date(p.joinedAt).getTime()) / 1000))
           : 0;
-        p.status = "LEFT";
-        p.leftAt = now;
-        p.attendanceDurationSeconds = (p.attendanceDurationSeconds || 0) + extra;
-        return p.save();
+        return prisma.meetingParticipant.update({
+          where: { id: p.id },
+          data: {
+            status: "LEFT",
+            leftAt: now,
+            attendanceDurationSeconds: (p.attendanceDurationSeconds || 0) + extra,
+          },
+        });
       }),
-    );
+    ]);
 
-    const formatted = await formatMeetingDetails(meeting, actor._id);
+    const formatted = await formatMeetingDetails(updatedMeeting, actorId);
     const eventName = targetStatus === "CANCELLED" ? "meeting:cancelled" : "meeting:ended";
     await emitToMeetingParticipants(meetingId, eventName, formatted);
     await revokeMeetingGuestSessions(io, meetingId);
-    if (meeting.livekitRoomName) {
-      await closeLiveKitRoom(meeting.livekitRoomName);
+    if (updatedMeeting.livekitRoomName) {
+      await closeLiveKitRoom(updatedMeeting.livekitRoomName);
     }
 
     return res.status(200).json(formatted);
@@ -950,14 +1040,16 @@ async function finishMeeting(req, res, targetStatus) {
 export async function getMeetingParticipants(req, res) {
   try {
     const { meetingId } = req.params;
-    const userId = req.user._id;
-    if (!isValidObjectId(meetingId)) {
+    const userId = String(req.user._id);
+    if (!isValidId(meetingId)) {
       return res.status(400).json({ message: "Invalid meeting ID" });
     }
 
     const [meeting, participant] = await Promise.all([
-      Meeting.findById(meetingId),
-      MeetingParticipant.findOne({ meetingId, userId, status: { $ne: "REMOVED" } }),
+      prisma.meeting.findUnique({ where: { id: meetingId } }),
+      prisma.meetingParticipant.findFirst({
+        where: { meetingId, userId, status: { not: "REMOVED" } },
+      }),
     ]);
 
     if (!meeting) return res.status(404).json({ message: "Meeting not found" });
@@ -974,14 +1066,16 @@ export async function getMeetingParticipants(req, res) {
 export async function getMeetingAttendance(req, res) {
   try {
     const { meetingId } = req.params;
-    const userId = req.user._id;
-    if (!isValidObjectId(meetingId)) {
+    const userId = String(req.user._id);
+    if (!isValidId(meetingId)) {
       return res.status(400).json({ message: "Invalid meeting ID" });
     }
 
     const [meeting, participant] = await Promise.all([
-      Meeting.findById(meetingId),
-      MeetingParticipant.findOne({ meetingId, userId, status: { $ne: "REMOVED" } }),
+      prisma.meeting.findUnique({ where: { id: meetingId } }),
+      prisma.meetingParticipant.findFirst({
+        where: { meetingId, userId, status: { not: "REMOVED" } },
+      }),
     ]);
 
     if (!meeting) return res.status(404).json({ message: "Meeting not found" });
@@ -991,7 +1085,7 @@ export async function getMeetingAttendance(req, res) {
 
     const formatted = await formatMeetingDetails(meeting, userId);
     return res.status(200).json({
-      meetingId: String(meeting._id),
+      meetingId: String(meeting.id),
       status: meeting.status,
       actualStartedAt: meeting.actualStartedAt,
       actualEndedAt: meeting.actualEndedAt,

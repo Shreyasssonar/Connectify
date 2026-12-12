@@ -1,15 +1,22 @@
-import Conversation, { MAX_PINNED_MESSAGES } from "../models/conversation.model.js";
-import ConversationMember from "../models/conversationMember.model.js";
-import Message from "../models/message.model.js";
-import User from "../models/user.model.js";
+import prisma from "../lib/prisma.js";
 import { getUserRoom, io, presenceManager } from "../lib/socket.js";
 import { canPinMessagesInGroup } from "../lib/groupPermissions.js";
+import { isValidId } from "../lib/id.js";
 import {
   emitToConversationMembers,
-  isValidObjectId,
   markMessagesReadForUser,
   requireActiveMembership,
 } from "./conversation.controller.js";
+import { formatMessage, getActiveMemberIds } from "../services/conversation.service.js";
+import {
+  createMessage,
+  getPinnedMessagesForConversation,
+  pinMessageInConversation,
+  removeUserReaction,
+  searchConversationMessages,
+  toggleMessageReaction,
+  unpinMessageInConversation,
+} from "../services/message.service.js";
 
 const DEFAULT_DELETE_WINDOW_MS = 15 * 60 * 1000;
 
@@ -18,18 +25,10 @@ function getDeleteWindowMs() {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_DELETE_WINDOW_MS;
 }
 
-function escapeRegex(str) {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function hasPinPermission(conversation, membership) {
-  return canPinMessagesInGroup(conversation, membership);
-}
-
 export async function markConversationRead(req, res) {
   try {
     const { conversationId } = req.params;
-    const userId = req.user._id;
+    const userId = String(req.user._id);
 
     const { errorStatus, errorMessage } = await requireActiveMembership(conversationId, userId);
     if (errorStatus) {
@@ -47,7 +46,7 @@ export async function markConversationRead(req, res) {
 export async function reactToMessage(req, res) {
   try {
     const { conversationId, messageId } = req.params;
-    const userId = req.user._id;
+    const userId = String(req.user._id);
     const emoji = typeof req.body?.emoji === "string" ? req.body.emoji.trim() : "";
 
     if (!emoji || emoji.length > 16) {
@@ -59,14 +58,17 @@ export async function reactToMessage(req, res) {
       return res.status(errorStatus).json({ message: errorMessage });
     }
 
-    if (!isValidObjectId(messageId)) {
+    if (!isValidId(messageId)) {
       return res.status(400).json({ message: "Invalid message ID" });
     }
 
-    const message = await Message.findOne({
-      _id: messageId,
-      conversationId,
-      deletedFor: { $ne: userId },
+    const message = await prisma.message.findFirst({
+      where: {
+        id: messageId,
+        conversationId,
+        NOT: { deletedForUserIds: { has: userId } },
+      },
+      select: { id: true, deletedAt: true },
     });
 
     if (!message) {
@@ -76,27 +78,11 @@ export async function reactToMessage(req, res) {
       return res.status(400).json({ message: "Cannot react to a deleted message" });
     }
 
-    const existingIndex = message.reactions.findIndex(
-      (r) => String(r.userId) === String(userId),
-    );
-
-    if (existingIndex >= 0) {
-      if (message.reactions[existingIndex].emoji === emoji) {
-        message.reactions.splice(existingIndex, 1);
-      } else {
-        message.reactions[existingIndex].emoji = emoji;
-        message.reactions[existingIndex].reactedAt = new Date();
-      }
-    } else {
-      message.reactions.push({ userId, emoji, reactedAt: new Date() });
-    }
-
-    await message.save();
-
+    const reactions = await toggleMessageReaction(messageId, userId, emoji);
     const payload = {
       conversationId: String(conversationId),
       messageId: String(messageId),
-      reactions: message.reactions,
+      reactions,
     };
 
     await emitToConversationMembers(conversationId, "message:reaction", payload);
@@ -110,29 +96,30 @@ export async function reactToMessage(req, res) {
 export async function removeReaction(req, res) {
   try {
     const { conversationId, messageId } = req.params;
-    const userId = req.user._id;
+    const userId = String(req.user._id);
 
     const { errorStatus, errorMessage } = await requireActiveMembership(conversationId, userId);
     if (errorStatus) {
       return res.status(errorStatus).json({ message: errorMessage });
     }
 
-    if (!isValidObjectId(messageId)) {
+    if (!isValidId(messageId)) {
       return res.status(400).json({ message: "Invalid message ID" });
     }
 
-    const message = await Message.findOne({ _id: messageId, conversationId });
+    const message = await prisma.message.findFirst({
+      where: { id: messageId, conversationId },
+      select: { id: true },
+    });
     if (!message) {
       return res.status(404).json({ message: "Message not found" });
     }
 
-    message.reactions = message.reactions.filter((r) => String(r.userId) !== String(userId));
-    await message.save();
-
+    const reactions = await removeUserReaction(messageId, userId);
     const payload = {
       conversationId: String(conversationId),
       messageId: String(messageId),
-      reactions: message.reactions,
+      reactions,
     };
 
     await emitToConversationMembers(conversationId, "message:reaction", payload);
@@ -146,7 +133,7 @@ export async function removeReaction(req, res) {
 export async function editMessage(req, res) {
   try {
     const { conversationId, messageId } = req.params;
-    const userId = req.user._id;
+    const userId = String(req.user._id);
     const nextText = typeof req.body?.text === "string" ? req.body.text.trim() : "";
 
     if (!nextText || nextText.length > 5000) {
@@ -158,34 +145,37 @@ export async function editMessage(req, res) {
       return res.status(errorStatus).json({ message: errorMessage });
     }
 
-    if (!isValidObjectId(messageId)) {
+    if (!isValidId(messageId)) {
       return res.status(400).json({ message: "Invalid message ID" });
     }
 
-    const message = await Message.findOne({ _id: messageId, conversationId });
+    const message = await prisma.message.findFirst({
+      where: { id: messageId, conversationId },
+    });
     if (!message) {
       return res.status(404).json({ message: "Message not found" });
     }
     if (message.deletedAt) {
       return res.status(400).json({ message: "Cannot edit a deleted message" });
     }
-    if (String(message.senderId) !== String(userId)) {
+    if (String(message.senderId) !== userId) {
       return res.status(403).json({ message: "You can only edit your own messages" });
     }
 
-    message.text = nextText;
-    message.editedAt = new Date();
-    await message.save();
+    const updated = await prisma.message.update({
+      where: { id: messageId },
+      data: { text: nextText, editedAt: new Date() },
+    });
 
     const payload = {
       conversationId: String(conversationId),
       messageId: String(messageId),
-      text: message.text,
-      editedAt: message.editedAt,
+      text: updated.text,
+      editedAt: updated.editedAt,
     };
 
     await emitToConversationMembers(conversationId, "message:updated", payload);
-    return res.status(200).json(message);
+    return res.status(200).json(formatMessage(updated));
   } catch (error) {
     console.error("Error in editMessage:", error.message);
     return res.status(500).json({ message: "Internal server error" });
@@ -195,10 +185,10 @@ export async function editMessage(req, res) {
 export async function deleteMessage(req, res) {
   try {
     const { conversationId, messageId } = req.params;
-    const userId = req.user._id;
+    const userId = String(req.user._id);
     const scope = req.query.scope === "me" ? "me" : "everyone";
 
-    const { conversation, membership, errorStatus, errorMessage } = await requireActiveMembership(
+    const { membership, errorStatus, errorMessage } = await requireActiveMembership(
       conversationId,
       userId,
     );
@@ -206,19 +196,23 @@ export async function deleteMessage(req, res) {
       return res.status(errorStatus).json({ message: errorMessage });
     }
 
-    if (!isValidObjectId(messageId)) {
+    if (!isValidId(messageId)) {
       return res.status(400).json({ message: "Invalid message ID" });
     }
 
-    const message = await Message.findOne({ _id: messageId, conversationId });
+    const message = await prisma.message.findFirst({
+      where: { id: messageId, conversationId },
+    });
     if (!message) {
       return res.status(404).json({ message: "Message not found" });
     }
 
     if (scope === "me") {
-      if (!message.deletedFor.some((id) => String(id) === String(userId))) {
-        message.deletedFor.push(userId);
-        await message.save();
+      if (!(message.deletedForUserIds || []).includes(userId)) {
+        await prisma.message.update({
+          where: { id: messageId },
+          data: { deletedForUserIds: { push: userId } },
+        });
       }
 
       const payload = {
@@ -230,11 +224,8 @@ export async function deleteMessage(req, res) {
       return res.status(200).json(payload);
     }
 
-    const isSender = String(message.senderId) === String(userId);
-    const isAdmin =
-      membership.role === "ADMIN" ||
-      (Array.isArray(conversation.admins) &&
-        conversation.admins.some((id) => String(id) === String(userId)));
+    const isSender = String(message.senderId) === userId;
+    const isAdmin = membership.role === "OWNER" || membership.role === "ADMIN";
 
     if (!isSender && !isAdmin) {
       return res.status(403).json({ message: "Not authorized to delete this message for everyone" });
@@ -249,22 +240,30 @@ export async function deleteMessage(req, res) {
       }
     }
 
-    if (!message.deletedAt) {
-      message.deletedAt = new Date();
-      message.deletedBy = userId;
-      message.text = "";
-      message.image = undefined;
-      message.video = undefined;
-      message.reactions = [];
-      await message.save();
+    let deletedAt = message.deletedAt;
+    if (!deletedAt) {
+      deletedAt = new Date();
+      await prisma.$transaction([
+        prisma.message.update({
+          where: { id: messageId },
+          data: {
+            deletedAt,
+            deletedById: userId,
+            text: "",
+            image: null,
+            video: null,
+          },
+        }),
+        prisma.messageReaction.deleteMany({ where: { messageId } }),
+      ]);
     }
 
     const payload = {
       conversationId: String(conversationId),
       messageId: String(messageId),
       scope: "everyone",
-      deletedAt: message.deletedAt,
-      deletedBy: String(userId),
+      deletedAt,
+      deletedBy: userId,
     };
 
     await emitToConversationMembers(conversationId, "message:deleted", payload);
@@ -278,7 +277,7 @@ export async function deleteMessage(req, res) {
 export async function forwardMessage(req, res) {
   try {
     const { conversationId, messageId } = req.params;
-    const senderId = req.user._id;
+    const senderId = String(req.user._id);
     const targetConversationIds = Array.isArray(req.body?.targetConversationIds)
       ? [...new Set(req.body.targetConversationIds.map((id) => String(id).trim()).filter(Boolean))]
       : [];
@@ -294,16 +293,19 @@ export async function forwardMessage(req, res) {
       return res.status(errorStatus).json({ message: errorMessage });
     }
 
-    if (!isValidObjectId(messageId)) {
+    if (!isValidId(messageId)) {
       return res.status(400).json({ message: "Invalid message ID" });
     }
 
-    const sourceMessage = await Message.findOne({
-      _id: messageId,
-      conversationId,
-      deletedAt: null,
-      deletedFor: { $ne: senderId },
-    }).lean();
+    const sourceMessage = await prisma.message.findFirst({
+      where: {
+        id: messageId,
+        conversationId,
+        deletedAt: null,
+        NOT: { deletedForUserIds: { has: senderId } },
+      },
+      include: { sender: { select: { fullName: true } } },
+    });
 
     if (!sourceMessage) {
       return res.status(404).json({ message: "Source message not found or unavailable" });
@@ -318,49 +320,31 @@ export async function forwardMessage(req, res) {
       }
     }
 
-    const originalSender = await User.findById(sourceMessage.senderId)
-      .select("fullName")
-      .lean();
-
     const forwardedMessages = [];
 
     for (const targetId of targetConversationIds) {
-      const targetMembers = await ConversationMember.find({
-        conversationId: targetId,
-        isActive: true,
-      })
-        .select("userId")
-        .lean();
+      const targetMemberIds = await getActiveMemberIds(targetId);
+      const deliveredUserIds = targetMemberIds.filter(
+        (id) => String(id) !== senderId && presenceManager.isUserOnline(id),
+      );
 
-      const now = new Date();
-      const deliveredTo = targetMembers
-        .map((m) => String(m.userId))
-        .filter((id) => id !== String(senderId) && presenceManager.isUserOnline(id))
-        .map((id) => ({ userId: id, deliveredAt: now }));
-
-      const created = await Message.create({
+      const created = await createMessage({
         conversationId: targetId,
         senderId,
         text: sourceMessage.text,
         image: sourceMessage.image,
         video: sourceMessage.video,
         messageType: sourceMessage.messageType || "TEXT",
-        status: deliveredTo.length > 0 ? "DELIVERED" : "SENT",
-        deliveredTo,
+        deliveredUserIds,
         forwardedFrom: {
-          messageId: sourceMessage._id,
+          messageId: sourceMessage.id,
           conversationId: sourceMessage.conversationId,
           senderId: sourceMessage.senderId,
-          senderName: originalSender?.fullName || "Unknown",
+          senderName: sourceMessage.sender?.fullName || "Unknown",
         },
       });
 
-      await Conversation.updateOne(
-        { _id: targetId },
-        { $set: { lastMessage: created._id, lastMessageAt: created.createdAt } },
-      );
-
-      const targetRooms = targetMembers.map((m) => getUserRoom(m.userId));
+      const targetRooms = targetMemberIds.map((id) => getUserRoom(id));
       if (targetRooms.length > 0) {
         io.to(targetRooms).emit("newMessage", created);
       }
@@ -378,23 +362,15 @@ export async function forwardMessage(req, res) {
 export async function getPinnedMessages(req, res) {
   try {
     const { conversationId } = req.params;
-    const userId = req.user._id;
+    const userId = String(req.user._id);
 
-    const { conversation, errorStatus, errorMessage } = await requireActiveMembership(
-      conversationId,
-      userId,
-    );
+    const { errorStatus, errorMessage } = await requireActiveMembership(conversationId, userId);
     if (errorStatus) {
       return res.status(errorStatus).json({ message: errorMessage });
     }
 
-    await conversation.populate({
-      path: "pinnedMessages.messageId",
-      select: "_id text image video messageType senderId createdAt deletedAt",
-    });
-
-    const pins = (conversation.pinnedMessages || []).filter((p) => p.messageId);
-    return res.status(200).json({ pinnedMessages: pins });
+    const pinnedMessages = await getPinnedMessagesForConversation(conversationId);
+    return res.status(200).json({ pinnedMessages });
   } catch (error) {
     console.error("Error in getPinnedMessages:", error.message);
     return res.status(500).json({ message: "Internal server error" });
@@ -404,7 +380,7 @@ export async function getPinnedMessages(req, res) {
 export async function pinMessage(req, res) {
   try {
     const { conversationId, messageId } = req.params;
-    const userId = req.user._id;
+    const userId = String(req.user._id);
 
     const { conversation, membership, errorStatus, errorMessage } = await requireActiveMembership(
       conversationId,
@@ -414,52 +390,31 @@ export async function pinMessage(req, res) {
       return res.status(errorStatus).json({ message: errorMessage });
     }
 
-    if (!hasPinPermission(conversation, membership, userId)) {
+    if (!canPinMessagesInGroup(conversation, membership)) {
       return res.status(403).json({ message: "Only admins can pin messages in this group" });
     }
 
-    if (!isValidObjectId(messageId)) {
+    if (!isValidId(messageId)) {
       return res.status(400).json({ message: "Invalid message ID" });
     }
 
-    const message = await Message.findOne({
-      _id: messageId,
-      conversationId,
-      deletedAt: null,
-    }).lean();
+    const message = await prisma.message.findFirst({
+      where: { id: messageId, conversationId, deletedAt: null },
+      select: { id: true },
+    });
 
     if (!message) {
       return res.status(404).json({ message: "Message not found" });
     }
 
-    const existing = (conversation.pinnedMessages || []).some(
-      (p) => String(p.messageId) === String(messageId),
-    );
-    if (existing) {
-      return res.status(409).json({ message: "Message is already pinned" });
+    const result = await pinMessageInConversation(conversationId, messageId, userId);
+    if (result.errorStatus) {
+      return res.status(result.errorStatus).json({ message: result.errorMessage });
     }
-
-    if ((conversation.pinnedMessages || []).length >= MAX_PINNED_MESSAGES) {
-      return res.status(400).json({
-        message: `Maximum of ${MAX_PINNED_MESSAGES} pinned messages per conversation reached`,
-      });
-    }
-
-    conversation.pinnedMessages.push({
-      messageId,
-      pinnedBy: userId,
-      pinnedAt: new Date(),
-    });
-    await conversation.save();
-
-    await conversation.populate({
-      path: "pinnedMessages.messageId",
-      select: "_id text image video messageType senderId createdAt deletedAt",
-    });
 
     const payload = {
       conversationId: String(conversationId),
-      pinnedMessages: conversation.pinnedMessages,
+      pinnedMessages: result.pinnedMessages,
     };
 
     await emitToConversationMembers(conversationId, "conversation:pins-updated", payload);
@@ -473,7 +428,7 @@ export async function pinMessage(req, res) {
 export async function unpinMessage(req, res) {
   try {
     const { conversationId, messageId } = req.params;
-    const userId = req.user._id;
+    const userId = String(req.user._id);
 
     const { conversation, membership, errorStatus, errorMessage } = await requireActiveMembership(
       conversationId,
@@ -483,27 +438,18 @@ export async function unpinMessage(req, res) {
       return res.status(errorStatus).json({ message: errorMessage });
     }
 
-    if (!hasPinPermission(conversation, membership, userId)) {
+    if (!canPinMessagesInGroup(conversation, membership)) {
       return res.status(403).json({ message: "Only admins can unpin messages in this group" });
     }
 
-    if (!isValidObjectId(messageId)) {
+    if (!isValidId(messageId)) {
       return res.status(400).json({ message: "Invalid message ID" });
     }
 
-    conversation.pinnedMessages = (conversation.pinnedMessages || []).filter(
-      (p) => String(p.messageId) !== String(messageId),
-    );
-    await conversation.save();
-
-    await conversation.populate({
-      path: "pinnedMessages.messageId",
-      select: "_id text image video messageType senderId createdAt deletedAt",
-    });
-
+    const pinnedMessages = await unpinMessageInConversation(conversationId, messageId);
     const payload = {
       conversationId: String(conversationId),
-      pinnedMessages: conversation.pinnedMessages,
+      pinnedMessages,
     };
 
     await emitToConversationMembers(conversationId, "conversation:pins-updated", payload);
@@ -516,20 +462,18 @@ export async function unpinMessage(req, res) {
 
 export async function searchMessages(req, res) {
   try {
-    const userId = req.user._id;
+    const userId = String(req.user._id);
     const queryText = typeof req.query.q === "string" ? req.query.q.trim() : "";
     const conversationId =
       typeof req.query.conversationId === "string" ? req.query.conversationId.trim() : "";
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
-    const skip = (page - 1) * limit;
 
     if (!queryText) {
       return res.status(400).json({ message: "Search query 'q' is required" });
     }
 
     let allowedConversationIds = [];
-
     if (conversationId) {
       const { errorStatus, errorMessage } = await requireActiveMembership(conversationId, userId);
       if (errorStatus) {
@@ -537,12 +481,10 @@ export async function searchMessages(req, res) {
       }
       allowedConversationIds = [conversationId];
     } else {
-      const memberships = await ConversationMember.find({
-        userId,
-        isActive: true,
-      })
-        .select("conversationId")
-        .lean();
+      const memberships = await prisma.conversationMember.findMany({
+        where: { userId, isActive: true },
+        select: { conversationId: true },
+      });
       allowedConversationIds = memberships.map((m) => m.conversationId);
     }
 
@@ -553,32 +495,15 @@ export async function searchMessages(req, res) {
       });
     }
 
-    const filter = {
-      conversationId: { $in: allowedConversationIds },
-      deletedAt: null,
-      deletedFor: { $ne: userId },
-      text: { $regex: escapeRegex(queryText), $options: "i" },
-    };
-
-    const [total, results] = await Promise.all([
-      Message.countDocuments(filter),
-      Message.find(filter)
-        .populate("senderId", "_id fullName email profilePic")
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit)
-        .lean(),
-    ]);
-
-    return res.status(200).json({
-      results,
-      pagination: {
-        page,
-        limit,
-        total,
-        hasMore: skip + results.length < total,
-      },
+    const result = await searchConversationMessages({
+      allowedConversationIds,
+      userId,
+      queryText,
+      page,
+      limit,
     });
+
+    return res.status(200).json(result);
   } catch (error) {
     console.error("Error in searchMessages:", error.message);
     return res.status(500).json({ message: "Internal server error" });

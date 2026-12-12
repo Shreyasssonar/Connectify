@@ -1,8 +1,8 @@
 import express from "express";
 import http from "http";
-import mongoose from "mongoose";
 import { Server } from "socket.io";
-import ConversationMember from "../models/conversationMember.model.js";
+import prisma from "./prisma.js";
+import { isValidId } from "./id.js";
 import { PresenceManager, getUserRoom } from "./presence.js";
 import { SlidingWindowRateLimiter, createSocketAuthMiddleware } from "./socketAuth.js";
 import { createCallSignalingManager } from "./callSignaling.js";
@@ -40,7 +40,10 @@ export function configureSocketServer(
     authMiddleware = createSocketAuthMiddleware(),
     presence = presenceManager,
     findConversationMembers = (conversationId) =>
-      ConversationMember.find({ conversationId, isActive: true }).select("userId").lean(),
+      prisma.conversationMember.findMany({
+        where: { conversationId, isActive: true },
+        select: { userId: true },
+      }),
   } = {},
 ) {
   const eventLimiter = new SlidingWindowRateLimiter({ maxRequests: 30, windowMs: 60_000 });
@@ -101,7 +104,7 @@ export function configureSocketServer(
     async function handleTypingEvent(eventName, payload) {
       if (!typingLimiter.isAllowed(socket.id)) return;
       const conversationId = typeof payload?.conversationId === "string" ? payload.conversationId.trim() : "";
-      if (!mongoose.Types.ObjectId.isValid(conversationId)) return;
+      if (!isValidId(conversationId)) return;
 
       try {
         const members = await findConversationMembers(conversationId);

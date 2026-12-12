@@ -1,9 +1,8 @@
 import crypto from "node:crypto";
-import mongoose from "mongoose";
-import CallSession, { CALL_TYPES } from "../models/callSession.model.js";
-import Conversation from "../models/conversation.model.js";
-import ConversationMember from "../models/conversationMember.model.js";
-import User from "../models/user.model.js";
+import prisma from "./prisma.js";
+import { CALL_TYPES } from "./constants.js";
+import { isValidId } from "./id.js";
+import { createCallSessionRecord, updateCallSessionRecord } from "../services/call.service.js";
 import { getUserRoom } from "./presence.js";
 import { SlidingWindowRateLimiter } from "./socketAuth.js";
 
@@ -17,12 +16,20 @@ export function createCallSignalingManager({
   ioInstance,
   presence,
   ringTimeoutMs = DEFAULT_RING_TIMEOUT_MS,
-  findConversationById = (id) => Conversation.findOne({ _id: id, type: "DIRECT", isActive: true }).lean(),
+  findConversationById = (id) =>
+    prisma.conversation.findFirst({ where: { id, type: "DIRECT", isActive: true } }),
   findConversationMembers = (conversationId) =>
-    ConversationMember.find({ conversationId, isActive: true }).select("userId").lean(),
-  findUserById = (id) => User.findById(id).select("_id fullName profilePic").lean(),
-  createCallSession = (doc) => CallSession.create(doc),
-  updateCallSession = (callId, update) => CallSession.updateOne({ callId }, { $set: update }),
+    prisma.conversationMember.findMany({
+      where: { conversationId, isActive: true },
+      select: { userId: true },
+    }),
+  findUserById = (id) =>
+    prisma.user.findUnique({
+      where: { id },
+      select: { id: true, fullName: true, profilePic: true },
+    }),
+  createCallSession = createCallSessionRecord,
+  updateCallSession = updateCallSessionRecord,
 } = {}) {
   /** @type {Map<string, object>} */
   const activeCallsById = new Map();
@@ -93,7 +100,7 @@ export function createCallSignalingManager({
         typeof payload?.conversationId === "string" ? payload.conversationId.trim() : "";
       const callType = typeof payload?.callType === "string" ? payload.callType.trim() : "";
 
-      if (!mongoose.Types.ObjectId.isValid(conversationId) || !CALL_TYPES.includes(callType)) {
+      if (!isValidId(conversationId) || !CALL_TYPES.includes(callType)) {
         socket.emit("call:failed", { reason: "Invalid conversationId or callType" });
         return;
       }

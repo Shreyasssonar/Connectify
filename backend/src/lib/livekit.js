@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { RoomServiceClient, TrackSource } from "livekit-server-sdk";
-import Meeting from "../models/meeting.model.js";
+import prisma from "./prisma.js";
 
 export function getLiveKitConfig() {
   const url = (process.env.LIVEKIT_URL || "").trim();
@@ -46,32 +46,31 @@ export function generateLiveKitRoomName() {
 export async function ensureMeetingLiveKitRoom(
   meeting,
   {
-    findAndAssignRoom = (meetingId, roomName) =>
-      Meeting.findOneAndUpdate(
-        {
-          _id: meetingId,
-          $or: [
-            { livekitRoomName: { $exists: false } },
-            { livekitRoomName: null },
-            { livekitRoomName: "" },
-          ],
+    findAndAssignRoom = async (meetingId, roomName) => {
+      const res = await prisma.meeting.updateMany({
+        where: {
+          id: meetingId,
+          OR: [{ livekitRoomName: null }, { livekitRoomName: "" }],
         },
-        { $set: { livekitRoomName: roomName } },
-        { new: true },
-      ),
-    findMeetingById = (meetingId) => Meeting.findById(meetingId),
+        data: { livekitRoomName: roomName },
+      });
+      if (res.count === 0) return null;
+      return prisma.meeting.findUnique({ where: { id: meetingId } });
+    },
+    findMeetingById = (meetingId) => prisma.meeting.findUnique({ where: { id: meetingId } }),
     roomServiceFactory = createRoomServiceClient,
   } = {},
 ) {
   let roomName = meeting.livekitRoomName;
+  const meetingId = meeting._id || meeting.id;
 
   if (!roomName) {
     const candidate = generateLiveKitRoomName();
-    const updated = await findAndAssignRoom(meeting._id, candidate);
+    const updated = await findAndAssignRoom(meetingId, candidate);
     if (updated?.livekitRoomName) {
       roomName = updated.livekitRoomName;
     } else {
-      const latest = await findMeetingById(meeting._id);
+      const latest = await findMeetingById(meetingId);
       roomName = latest?.livekitRoomName || candidate;
     }
   }

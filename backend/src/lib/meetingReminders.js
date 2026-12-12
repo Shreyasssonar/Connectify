@@ -1,6 +1,5 @@
 import { CronJob } from "cron";
-import Meeting from "../models/meeting.model.js";
-import MeetingParticipant from "../models/meetingParticipant.model.js";
+import prisma from "./prisma.js";
 import { getUserRoom, io } from "./socket.js";
 
 /**
@@ -11,24 +10,29 @@ export async function processDueMeetingReminders({
   now = new Date(),
   maxLookaheadMinutes = 120,
   findCandidateMeetings = (upperBound) =>
-    Meeting.find({
-      status: "SCHEDULED",
-      reminderSentAt: null,
-      scheduledStartAt: { $gt: now, $lte: upperBound },
-    }).lean(),
-  claimMeetingReminder = (meetingId, claimedAt) =>
-    Meeting.findOneAndUpdate(
-      { _id: meetingId, status: "SCHEDULED", reminderSentAt: null },
-      { $set: { reminderSentAt: claimedAt } },
-      { new: true },
-    ).lean(),
+    prisma.meeting.findMany({
+      where: {
+        status: "SCHEDULED",
+        reminderSentAt: null,
+        scheduledStartAt: { gt: now, lte: upperBound },
+      },
+    }),
+  claimMeetingReminder = async (meetingId, claimedAt) => {
+    const res = await prisma.meeting.updateMany({
+      where: { id: meetingId, status: "SCHEDULED", reminderSentAt: null },
+      data: { reminderSentAt: claimedAt },
+    });
+    if (res.count === 0) return null;
+    return prisma.meeting.findUnique({ where: { id: meetingId } });
+  },
   findParticipants = (meetingId) =>
-    MeetingParticipant.find({
-      meetingId,
-      status: { $in: ["INVITED", "ACCEPTED"] },
-    })
-      .select("userId")
-      .lean(),
+    prisma.meetingParticipant.findMany({
+      where: {
+        meetingId,
+        status: { in: ["INVITED", "ACCEPTED"] },
+      },
+      select: { userId: true },
+    }),
   emitReminder = (rooms, payload) => {
     if (rooms.length > 0) io.to(rooms).emit("meeting:reminder", payload);
   },
@@ -38,18 +42,19 @@ export async function processDueMeetingReminders({
   let sentCount = 0;
 
   for (const meeting of candidates) {
+    const meetingId = meeting._id || meeting.id;
     const reminderMinutes = meeting.settings?.reminderMinutesBefore ?? 10;
     const triggerAt = new Date(meeting.scheduledStartAt).getTime() - reminderMinutes * 60_000;
     if (now.getTime() < triggerAt) continue;
 
-    const claimed = await claimMeetingReminder(meeting._id, now);
+    const claimed = await claimMeetingReminder(meetingId, now);
     if (!claimed) continue;
 
-    const participants = await findParticipants(meeting._id);
+    const participants = await findParticipants(meetingId);
     const rooms = participants.map((p) => getUserRoom(p.userId));
 
     emitReminder(rooms, {
-      meetingId: String(meeting._id),
+      meetingId: String(meetingId),
       title: meeting.title,
       meetingCode: meeting.meetingCode,
       meetingLink: meeting.meetingLink,

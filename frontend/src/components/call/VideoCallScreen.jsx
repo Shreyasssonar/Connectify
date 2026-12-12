@@ -24,20 +24,25 @@ export function VideoCallScreen({
   const peerName = peer?.name || peer?.fullName || "Participant";
 
   return (
-    <div className="relative flex flex-1 flex-col overflow-hidden">
+    <div className="relative flex flex-1 flex-col overflow-hidden bg-[#040f0c]">
       <RemoteVideo stream={remoteStream} peerName={peerName} className="size-full flex-1" />
 
-      <div className="absolute left-4 top-4 rounded-full bg-black/50 px-3 py-1 text-xs font-medium text-white backdrop-blur-md">
-        {peerName} • {connectionStatus === "connected" ? formatDuration(duration) : connectionStatus}
+      <div className="ca-glass-elevated absolute left-4 top-4 flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold text-white">
+        <span className="size-2 rounded-full bg-[var(--ca-success)]" />
+        <span>{peerName}</span>
+        <span className="text-white/60">•</span>
+        <span className="tabular-nums">
+          {connectionStatus === "connected" ? formatDuration(duration) : connectionStatus}
+        </span>
       </div>
 
       <LocalVideo
         stream={localStream}
         isCameraOff={isCameraOff}
-        className="absolute bottom-24 right-4 h-36 w-26 shadow-xl sm:h-44 sm:w-32"
+        className="absolute bottom-24 right-4 h-36 w-26 overflow-hidden rounded-2xl border border-[var(--ca-glass-border-strong)] shadow-2xl sm:h-44 sm:w-32"
       />
 
-      <div className="absolute inset-x-0 bottom-6 flex justify-center">
+      <div className="absolute inset-x-0 bottom-6 flex justify-center px-4">
         <CallControls
           callType="VIDEO"
           isMuted={isMuted}

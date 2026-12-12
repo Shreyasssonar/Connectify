@@ -1,5 +1,5 @@
 import { verifyToken } from "@clerk/express";
-import User from "../models/user.model.js";
+import { findUserByClerkId } from "../services/user.service.js";
 import { validateGuestSessionFromToken } from "./guestAuth.js";
 
 /**
@@ -39,8 +39,7 @@ export class SlidingWindowRateLimiter {
  */
 export function createSocketAuthMiddleware({
   verifyTokenFn = verifyToken,
-  findUserByClerkId = (clerkId) =>
-    User.findOne({ clerkId }).select("_id clerkId fullName email profilePic"),
+  findUserByClerkId: findUserByClerkIdFn = (clerkId) => findUserByClerkId(clerkId),
   validateGuestTokenFn = validateGuestSessionFromToken,
   secretKey = process.env.CLERK_SECRET_KEY,
   connectionLimiter = new SlidingWindowRateLimiter({ maxRequests: 60, windowMs: 60_000 }),
@@ -90,7 +89,7 @@ export function createSocketAuthMiddleware({
         return next(new Error("Authentication error: Invalid token payload"));
       }
 
-      const user = await findUserByClerkId(clerkId);
+      const user = await findUserByClerkIdFn(clerkId);
       if (!user) {
         return next(new Error("Authentication error: User profile not found"));
       }

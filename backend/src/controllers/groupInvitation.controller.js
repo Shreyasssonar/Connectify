@@ -1,9 +1,6 @@
 import { getAuth } from "@clerk/express";
-import Conversation, { DEFAULT_MAX_GROUP_MEMBERS } from "../models/conversation.model.js";
-import ConversationMember from "../models/conversationMember.model.js";
-import GroupInvitation from "../models/groupInvitation.model.js";
-import GroupJoinRequest from "../models/groupJoinRequest.model.js";
-import User from "../models/user.model.js";
+import prisma from "../lib/prisma.js";
+import { DEFAULT_MAX_GROUP_MEMBERS } from "../lib/constants.js";
 import { getUserRoom, io } from "../lib/socket.js";
 import { SlidingWindowRateLimiter } from "../lib/socketAuth.js";
 import {
@@ -13,7 +10,7 @@ import {
   generateInvitationToken,
   hashInvitationToken,
 } from "../lib/groupPermissions.js";
-import { isValidObjectId } from "./conversation.controller.js";
+import { isValidId } from "../lib/id.js";
 import { emitToGroupMembers, formatGroupWithMembers } from "./group.controller.js";
 
 const invitationLimiter = new SlidingWindowRateLimiter({ maxRequests: 20, windowMs: 60_000 });
@@ -26,7 +23,7 @@ async function findValidInvitationByRawToken(rawToken) {
   }
 
   const tokenHash = hashInvitationToken(token);
-  const invitation = await GroupInvitation.findOne({ tokenHash });
+  const invitation = await prisma.groupInvitation.findUnique({ where: { tokenHash } });
   if (!invitation) {
     return { errorStatus: 404, errorMessage: "Invitation not found" };
   }
@@ -43,10 +40,8 @@ async function findValidInvitationByRawToken(rawToken) {
     return { errorStatus: 410, errorMessage: "This invitation has reached its maximum usage limit" };
   }
 
-  const group = await Conversation.findOne({
-    _id: invitation.conversationId,
-    type: "GROUP",
-    isActive: true,
+  const group = await prisma.conversation.findFirst({
+    where: { id: invitation.conversationId, type: "GROUP", isActive: true },
   });
   if (!group) {
     return { errorStatus: 404, errorMessage: "Group no longer exists" };
@@ -56,13 +51,14 @@ async function findValidInvitationByRawToken(rawToken) {
 }
 
 async function emitToGroupAdmins(groupId, event, payload) {
-  const admins = await ConversationMember.find({
-    conversationId: groupId,
-    role: { $in: ["OWNER", "ADMIN"] },
-    isActive: true,
-  })
-    .select("userId")
-    .lean();
+  const admins = await prisma.conversationMember.findMany({
+    where: {
+      conversationId: groupId,
+      role: { in: ["OWNER", "ADMIN"] },
+      isActive: true,
+    },
+    select: { userId: true },
+  });
 
   const rooms = admins.map((a) => getUserRoom(a.userId));
   if (rooms.length > 0) {
@@ -74,18 +70,21 @@ export async function createGroupInvitation(req, res) {
   try {
     const { groupId } = req.params;
     const actor = req.user;
+    const actorId = String(actor._id);
 
-    if (!invitationLimiter.isAllowed(String(actor._id))) {
+    if (!invitationLimiter.isAllowed(actorId)) {
       return res.status(429).json({ message: "Too many invitation requests; try again shortly" });
     }
 
-    if (!isValidObjectId(groupId)) {
+    if (!isValidId(groupId)) {
       return res.status(400).json({ message: "Invalid group ID" });
     }
 
     const [group, membership] = await Promise.all([
-      Conversation.findOne({ _id: groupId, type: "GROUP", isActive: true }),
-      ConversationMember.findOne({ conversationId: groupId, userId: actor._id, isActive: true }),
+      prisma.conversation.findFirst({ where: { id: groupId, type: "GROUP", isActive: true } }),
+      prisma.conversationMember.findFirst({
+        where: { conversationId: groupId, userId: actorId, isActive: true },
+      }),
     ]);
 
     if (!group) return res.status(404).json({ message: "Group not found" });
@@ -106,16 +105,18 @@ export async function createGroupInvitation(req, res) {
     const { rawToken, tokenHash } = generateInvitationToken();
     const expiresAt = new Date(Date.now() + expiresInHours * 60 * 60 * 1000);
 
-    const invitation = await GroupInvitation.create({
-      conversationId: groupId,
-      tokenHash,
-      createdBy: actor._id,
-      expiresAt,
-      maxUses,
+    const invitation = await prisma.groupInvitation.create({
+      data: {
+        conversationId: groupId,
+        tokenHash,
+        createdById: actorId,
+        expiresAt,
+        maxUses,
+      },
     });
 
     const responsePayload = {
-      _id: invitation._id,
+      _id: invitation.id,
       conversationId: String(groupId),
       token: rawToken,
       expiresAt: invitation.expiresAt,
@@ -128,7 +129,7 @@ export async function createGroupInvitation(req, res) {
     await emitToGroupAdmins(groupId, "group:invitation-created", {
       groupId: String(groupId),
       invitation: {
-        _id: invitation._id,
+        _id: invitation.id,
         expiresAt: invitation.expiresAt,
         maxUses: invitation.maxUses,
         useCount: invitation.useCount,
@@ -147,32 +148,48 @@ export async function createGroupInvitation(req, res) {
 export async function getGroupInvitations(req, res) {
   try {
     const { groupId } = req.params;
-    const actor = req.user;
+    const actorId = String(req.user._id);
 
-    if (!isValidObjectId(groupId)) {
+    if (!isValidId(groupId)) {
       return res.status(400).json({ message: "Invalid group ID" });
     }
 
-    const membership = await ConversationMember.findOne({
-      conversationId: groupId,
-      userId: actor._id,
-      isActive: true,
+    const membership = await prisma.conversationMember.findFirst({
+      where: { conversationId: groupId, userId: actorId, isActive: true },
     });
     if (!membership || (membership.role !== "OWNER" && membership.role !== "ADMIN")) {
       return res.status(403).json({ message: "Only owners and admins can view invitations" });
     }
 
-    const invitations = await GroupInvitation.find({
-      conversationId: groupId,
-      isRevoked: false,
-      expiresAt: { $gt: new Date() },
-    })
-      .select("-tokenHash")
-      .populate("createdBy", "fullName profilePic")
-      .sort({ createdAt: -1 })
-      .lean();
+    const invitations = await prisma.groupInvitation.findMany({
+      where: {
+        conversationId: groupId,
+        isRevoked: false,
+        expiresAt: { gt: new Date() },
+      },
+      select: {
+        id: true,
+        conversationId: true,
+        createdById: true,
+        expiresAt: true,
+        maxUses: true,
+        useCount: true,
+        isRevoked: true,
+        createdAt: true,
+        createdBy: { select: { id: true, fullName: true, profilePic: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    });
 
-    return res.status(200).json({ invitations });
+    return res.status(200).json({
+      invitations: invitations.map((inv) => ({
+        ...inv,
+        _id: inv.id,
+        createdBy: inv.createdBy
+          ? { _id: inv.createdBy.id, fullName: inv.createdBy.fullName, profilePic: inv.createdBy.profilePic }
+          : inv.createdById,
+      })),
+    });
   } catch (error) {
     console.error("Error in getGroupInvitations:", error.message);
     return res.status(500).json({ message: "Internal server error" });
@@ -182,33 +199,30 @@ export async function getGroupInvitations(req, res) {
 export async function revokeGroupInvitation(req, res) {
   try {
     const { groupId, invitationId } = req.params;
-    const actor = req.user;
+    const actorId = String(req.user._id);
 
-    if (!isValidObjectId(groupId) || !isValidObjectId(invitationId)) {
+    if (!isValidId(groupId) || !isValidId(invitationId)) {
       return res.status(400).json({ message: "Invalid ID" });
     }
 
-    const membership = await ConversationMember.findOne({
-      conversationId: groupId,
-      userId: actor._id,
-      isActive: true,
+    const membership = await prisma.conversationMember.findFirst({
+      where: { conversationId: groupId, userId: actorId, isActive: true },
     });
     if (!membership || (membership.role !== "OWNER" && membership.role !== "ADMIN")) {
       return res.status(403).json({ message: "Only owners and admins can revoke invitations" });
     }
 
-    const invitation = await GroupInvitation.findOne({
-      _id: invitationId,
-      conversationId: groupId,
+    const invitation = await prisma.groupInvitation.findFirst({
+      where: { id: invitationId, conversationId: groupId },
     });
     if (!invitation) {
       return res.status(404).json({ message: "Invitation not found" });
     }
 
-    invitation.isRevoked = true;
-    invitation.revokedAt = new Date();
-    invitation.revokedBy = actor._id;
-    await invitation.save();
+    await prisma.groupInvitation.update({
+      where: { id: invitation.id },
+      data: { isRevoked: true, revokedAt: new Date(), revokedById: actorId },
+    });
 
     return res.status(200).json({ message: "Invitation revoked", invitationId: String(invitationId) });
   } catch (error) {
@@ -225,9 +239,8 @@ export async function getInvitationPreview(req, res) {
       return res.status(errorStatus).json({ message: errorMessage });
     }
 
-    const memberCount = await ConversationMember.countDocuments({
-      conversationId: group._id,
-      isActive: true,
+    const memberCount = await prisma.conversationMember.count({
+      where: { conversationId: group.id, isActive: true },
     });
 
     let alreadyMember = false;
@@ -235,19 +248,18 @@ export async function getInvitationPreview(req, res) {
 
     const auth = getAuth(req);
     if (auth?.userId) {
-      const user = await User.findOne({ clerkId: auth.userId }).select("_id").lean();
+      const user = await prisma.user.findUnique({
+        where: { clerkId: auth.userId },
+        select: { id: true },
+      });
       if (user) {
         const [member, request] = await Promise.all([
-          ConversationMember.findOne({
-            conversationId: group._id,
-            userId: user._id,
-            isActive: true,
-          }).lean(),
-          GroupJoinRequest.findOne({
-            conversationId: group._id,
-            userId: user._id,
-            status: "PENDING",
-          }).lean(),
+          prisma.conversationMember.findFirst({
+            where: { conversationId: group.id, userId: user.id, isActive: true },
+          }),
+          prisma.groupJoinRequest.findFirst({
+            where: { conversationId: group.id, userId: user.id, status: "PENDING" },
+          }),
         ]);
         alreadyMember = Boolean(member);
         pendingRequest = Boolean(request);
@@ -257,7 +269,7 @@ export async function getInvitationPreview(req, res) {
     return res.status(200).json({
       valid: true,
       group: {
-        _id: group._id,
+        _id: group.id,
         name: group.name,
         description: group.description,
         avatar: group.avatar,
@@ -277,6 +289,7 @@ export async function joinGroupViaInvitation(req, res) {
   try {
     const { token } = req.params;
     const actor = req.user;
+    const actorId = String(actor._id);
 
     const { invitation, group, errorStatus, errorMessage } =
       await findValidInvitationByRawToken(token);
@@ -284,44 +297,43 @@ export async function joinGroupViaInvitation(req, res) {
       return res.status(errorStatus).json({ message: errorMessage });
     }
 
-    const existingMember = await ConversationMember.findOne({
-      conversationId: group._id,
-      userId: actor._id,
-      isActive: true,
-    }).lean();
+    const existingMember = await prisma.conversationMember.findFirst({
+      where: { conversationId: group.id, userId: actorId, isActive: true },
+    });
 
     if (existingMember) {
       const formatted = await formatGroupWithMembers(group);
       return res.status(200).json({ joined: true, alreadyMember: true, group: formatted });
     }
 
-    // If group requires admin approval, create a pending join request instead of immediate membership.
     if (group.settings?.requireApproval) {
-      const existingPending = await GroupJoinRequest.findOne({
-        conversationId: group._id,
-        userId: actor._id,
-        status: "PENDING",
-      }).lean();
+      const existingPending = await prisma.groupJoinRequest.findFirst({
+        where: { conversationId: group.id, userId: actorId, status: "PENDING" },
+      });
 
       if (existingPending) {
         return res.status(200).json({
           joined: false,
           pendingApproval: true,
-          request: existingPending,
+          request: { ...existingPending, _id: existingPending.id },
         });
       }
 
-      const joinRequest = await GroupJoinRequest.create({
-        conversationId: group._id,
-        userId: actor._id,
-        invitationId: invitation._id,
-        status: "PENDING",
+      const joinRequest = await prisma.groupJoinRequest.create({
+        data: {
+          conversationId: group.id,
+          userId: actorId,
+          invitationId: invitation.id,
+          status: "PENDING",
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        },
       });
 
-      await emitToGroupAdmins(group._id, "group:join-request-created", {
-        groupId: String(group._id),
+      await emitToGroupAdmins(group.id, "group:join-request-created", {
+        groupId: String(group.id),
         request: {
-          ...joinRequest.toObject(),
+          ...joinRequest,
+          _id: joinRequest.id,
           userId: {
             _id: actor._id,
             fullName: actor.fullName,
@@ -334,13 +346,12 @@ export async function joinGroupViaInvitation(req, res) {
       return res.status(202).json({
         joined: false,
         pendingApproval: true,
-        request: joinRequest,
+        request: { ...joinRequest, _id: joinRequest.id },
       });
     }
 
-    const activeCount = await ConversationMember.countDocuments({
-      conversationId: group._id,
-      isActive: true,
+    const activeCount = await prisma.conversationMember.count({
+      where: { conversationId: group.id, isActive: true },
     });
     const maxMembers = group.maxMembers || DEFAULT_MAX_GROUP_MEMBERS;
     if (activeCount >= maxMembers) {
@@ -348,25 +359,37 @@ export async function joinGroupViaInvitation(req, res) {
     }
 
     const now = new Date();
-    await Promise.all([
-      ConversationMember.updateOne(
-        { conversationId: group._id, userId: actor._id },
-        { $set: { role: "MEMBER", joinedAt: now, lastReadAt: now, isActive: true } },
-        { upsert: true },
-      ),
-      GroupInvitation.updateOne({ _id: invitation._id }, { $inc: { useCount: 1 } }),
+    await prisma.$transaction([
+      prisma.conversationMember.upsert({
+        where: {
+          conversationId_userId: { conversationId: group.id, userId: actorId },
+        },
+        update: { role: "MEMBER", joinedAt: now, lastReadAt: now, isActive: true },
+        create: {
+          conversationId: group.id,
+          userId: actorId,
+          role: "MEMBER",
+          joinedAt: now,
+          lastReadAt: now,
+          isActive: true,
+        },
+      }),
+      prisma.groupInvitation.update({
+        where: { id: invitation.id },
+        data: { useCount: { increment: 1 } },
+      }),
     ]);
 
     await createSystemMessage({
-      conversationId: group._id,
+      conversationId: group.id,
       actor,
       event: "MEMBER_JOINED",
     });
 
     const formatted = await formatGroupWithMembers(group);
-    await emitToGroupMembers(group._id, "group:member-added", {
-      groupId: String(group._id),
-      addedUserIds: [String(actor._id)],
+    await emitToGroupMembers(group.id, "group:member-added", {
+      groupId: String(group.id),
+      addedUserIds: [actorId],
       group: formatted,
     });
 
@@ -381,17 +404,20 @@ export async function createJoinRequest(req, res) {
   try {
     const { groupId } = req.params;
     const actor = req.user;
+    const actorId = String(actor._id);
     const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
 
-    if (!joinRequestLimiter.isAllowed(String(actor._id))) {
+    if (!joinRequestLimiter.isAllowed(actorId)) {
       return res.status(429).json({ message: "Too many join requests; try again shortly" });
     }
 
-    if (!isValidObjectId(groupId)) {
+    if (!isValidId(groupId)) {
       return res.status(400).json({ message: "Invalid group ID" });
     }
 
-    const group = await Conversation.findOne({ _id: groupId, type: "GROUP", isActive: true });
+    const group = await prisma.conversation.findFirst({
+      where: { id: groupId, type: "GROUP", isActive: true },
+    });
     if (!group) {
       return res.status(404).json({ message: "Group not found" });
     }
@@ -400,35 +426,35 @@ export async function createJoinRequest(req, res) {
       return res.status(403).json({ message: "This group is private and does not accept requests" });
     }
 
-    const existingMember = await ConversationMember.findOne({
-      conversationId: groupId,
-      userId: actor._id,
-      isActive: true,
-    }).lean();
+    const existingMember = await prisma.conversationMember.findFirst({
+      where: { conversationId: groupId, userId: actorId, isActive: true },
+    });
     if (existingMember) {
       return res.status(409).json({ message: "You are already a member of this group" });
     }
 
-    const existingPending = await GroupJoinRequest.findOne({
-      conversationId: groupId,
-      userId: actor._id,
-      status: "PENDING",
-    }).lean();
+    const existingPending = await prisma.groupJoinRequest.findFirst({
+      where: { conversationId: groupId, userId: actorId, status: "PENDING" },
+    });
     if (existingPending) {
       return res.status(409).json({ message: "You already have a pending join request" });
     }
 
-    const joinRequest = await GroupJoinRequest.create({
-      conversationId: groupId,
-      userId: actor._id,
-      message: message.slice(0, 300),
-      status: "PENDING",
+    const joinRequest = await prisma.groupJoinRequest.create({
+      data: {
+        conversationId: groupId,
+        userId: actorId,
+        message: message.slice(0, 300),
+        status: "PENDING",
+        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      },
     });
 
     await emitToGroupAdmins(groupId, "group:join-request-created", {
       groupId: String(groupId),
       request: {
-        ...joinRequest.toObject(),
+        ...joinRequest,
+        _id: joinRequest.id,
         userId: {
           _id: actor._id,
           fullName: actor.fullName,
@@ -438,7 +464,7 @@ export async function createJoinRequest(req, res) {
       },
     });
 
-    return res.status(201).json({ request: joinRequest });
+    return res.status(201).json({ request: { ...joinRequest, _id: joinRequest.id } });
   } catch (error) {
     console.error("Error in createJoinRequest:", error.message);
     return res.status(500).json({ message: "Internal server error" });
@@ -448,40 +474,50 @@ export async function createJoinRequest(req, res) {
 export async function getJoinRequests(req, res) {
   try {
     const { groupId } = req.params;
-    const actor = req.user;
+    const actorId = String(req.user._id);
 
-    if (!isValidObjectId(groupId)) {
+    if (!isValidId(groupId)) {
       return res.status(400).json({ message: "Invalid group ID" });
     }
 
-    const membership = await ConversationMember.findOne({
-      conversationId: groupId,
-      userId: actor._id,
-      isActive: true,
+    const membership = await prisma.conversationMember.findFirst({
+      where: { conversationId: groupId, userId: actorId, isActive: true },
     });
     if (!canManageJoinRequests(membership)) {
       return res.status(403).json({ message: "Only owners and admins can view join requests" });
     }
 
-    // Mark expired pending requests
-    await GroupJoinRequest.updateMany(
-      {
+    await prisma.groupJoinRequest.updateMany({
+      where: {
         conversationId: groupId,
         status: "PENDING",
-        expiresAt: { $lte: new Date() },
+        expiresAt: { lte: new Date() },
       },
-      { $set: { status: "EXPIRED" } },
-    );
+      data: { status: "EXPIRED" },
+    });
 
-    const requests = await GroupJoinRequest.find({
-      conversationId: groupId,
-      status: "PENDING",
-    })
-      .populate("userId", "fullName email profilePic")
-      .sort({ createdAt: -1 })
-      .lean();
+    const requests = await prisma.groupJoinRequest.findMany({
+      where: { conversationId: groupId, status: "PENDING" },
+      include: {
+        user: { select: { id: true, fullName: true, email: true, profilePic: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    });
 
-    return res.status(200).json({ requests });
+    return res.status(200).json({
+      requests: requests.map((r) => ({
+        ...r,
+        _id: r.id,
+        userId: r.user
+          ? {
+              _id: r.user.id,
+              fullName: r.user.fullName,
+              email: r.user.email,
+              profilePic: r.user.profilePic,
+            }
+          : r.userId,
+      })),
+    });
   } catch (error) {
     console.error("Error in getJoinRequests:", error.message);
     return res.status(500).json({ message: "Internal server error" });
@@ -491,19 +527,21 @@ export async function getJoinRequests(req, res) {
 export async function reviewJoinRequest(req, res) {
   try {
     const { groupId, requestId } = req.params;
-    const actor = req.user;
+    const actorId = String(req.user._id);
     const action = req.body?.action;
 
     if (!["APPROVE", "REJECT"].includes(action)) {
       return res.status(400).json({ message: "Action must be APPROVE or REJECT" });
     }
-    if (!isValidObjectId(groupId) || !isValidObjectId(requestId)) {
+    if (!isValidId(groupId) || !isValidId(requestId)) {
       return res.status(400).json({ message: "Invalid ID" });
     }
 
     const [group, membership] = await Promise.all([
-      Conversation.findOne({ _id: groupId, type: "GROUP", isActive: true }),
-      ConversationMember.findOne({ conversationId: groupId, userId: actor._id, isActive: true }),
+      prisma.conversation.findFirst({ where: { id: groupId, type: "GROUP", isActive: true } }),
+      prisma.conversationMember.findFirst({
+        where: { conversationId: groupId, userId: actorId, isActive: true },
+      }),
     ]);
 
     if (!group) return res.status(404).json({ message: "Group not found" });
@@ -511,9 +549,8 @@ export async function reviewJoinRequest(req, res) {
       return res.status(403).json({ message: "Only owners and admins can review join requests" });
     }
 
-    const joinRequest = await GroupJoinRequest.findOne({
-      _id: requestId,
-      conversationId: groupId,
+    const joinRequest = await prisma.groupJoinRequest.findFirst({
+      where: { id: requestId, conversationId: groupId },
     });
     if (!joinRequest) {
       return res.status(404).json({ message: "Join request not found" });
@@ -522,20 +559,22 @@ export async function reviewJoinRequest(req, res) {
       return res.status(400).json({ message: `Join request is already ${joinRequest.status}` });
     }
     if (joinRequest.expiresAt && new Date(joinRequest.expiresAt) <= new Date()) {
-      joinRequest.status = "EXPIRED";
-      await joinRequest.save();
+      await prisma.groupJoinRequest.update({
+        where: { id: joinRequest.id },
+        data: { status: "EXPIRED" },
+      });
       return res.status(410).json({ message: "Join request has expired" });
     }
 
-    joinRequest.status = action === "APPROVE" ? "APPROVED" : "REJECTED";
-    joinRequest.reviewedBy = actor._id;
-    joinRequest.reviewedAt = new Date();
-    await joinRequest.save();
+    const nextStatus = action === "APPROVE" ? "APPROVED" : "REJECTED";
+    const updatedRequest = await prisma.groupJoinRequest.update({
+      where: { id: joinRequest.id },
+      data: { status: nextStatus, reviewedById: actorId, reviewedAt: new Date() },
+    });
 
     if (action === "APPROVE") {
-      const activeCount = await ConversationMember.countDocuments({
-        conversationId: groupId,
-        isActive: true,
+      const activeCount = await prisma.conversationMember.count({
+        where: { conversationId: groupId, isActive: true },
       });
       const maxMembers = group.maxMembers || DEFAULT_MAX_GROUP_MEMBERS;
       if (activeCount >= maxMembers) {
@@ -543,23 +582,40 @@ export async function reviewJoinRequest(req, res) {
       }
 
       const now = new Date();
-      await ConversationMember.updateOne(
-        { conversationId: groupId, userId: joinRequest.userId },
-        { $set: { role: "MEMBER", joinedAt: now, lastReadAt: now, isActive: true } },
-        { upsert: true },
-      );
+      await prisma.$transaction([
+        prisma.conversationMember.upsert({
+          where: {
+            conversationId_userId: { conversationId: groupId, userId: joinRequest.userId },
+          },
+          update: { role: "MEMBER", joinedAt: now, lastReadAt: now, isActive: true },
+          create: {
+            conversationId: groupId,
+            userId: joinRequest.userId,
+            role: "MEMBER",
+            joinedAt: now,
+            lastReadAt: now,
+            isActive: true,
+          },
+        }),
+        ...(joinRequest.invitationId
+          ? [
+              prisma.groupInvitation.update({
+                where: { id: joinRequest.invitationId },
+                data: { useCount: { increment: 1 } },
+              }),
+            ]
+          : []),
+      ]);
 
-      if (joinRequest.invitationId) {
-        await GroupInvitation.updateOne(
-          { _id: joinRequest.invitationId },
-          { $inc: { useCount: 1 } },
-        );
-      }
-
-      const joinedUser = await User.findById(joinRequest.userId).select("fullName").lean();
+      const joinedUser = await prisma.user.findUnique({
+        where: { id: joinRequest.userId },
+        select: { fullName: true },
+      });
       await createSystemMessage({
         conversationId: groupId,
-        actor: joinedUser ? { _id: joinRequest.userId, fullName: joinedUser.fullName } : { _id: joinRequest.userId, fullName: "User" },
+        actor: joinedUser
+          ? { _id: joinRequest.userId, fullName: joinedUser.fullName }
+          : { _id: joinRequest.userId, fullName: "User" },
         event: "MEMBER_JOINED",
       });
 
@@ -574,15 +630,15 @@ export async function reviewJoinRequest(req, res) {
     await emitToGroupAdmins(groupId, "group:join-request-updated", {
       groupId: String(groupId),
       requestId: String(requestId),
-      status: joinRequest.status,
+      status: updatedRequest.status,
     });
     io.to(getUserRoom(joinRequest.userId)).emit("group:join-request-updated", {
       groupId: String(groupId),
       requestId: String(requestId),
-      status: joinRequest.status,
+      status: updatedRequest.status,
     });
 
-    return res.status(200).json({ request: joinRequest });
+    return res.status(200).json({ request: { ...updatedRequest, _id: updatedRequest.id } });
   } catch (error) {
     console.error("Error in reviewJoinRequest:", error.message);
     return res.status(500).json({ message: "Internal server error" });

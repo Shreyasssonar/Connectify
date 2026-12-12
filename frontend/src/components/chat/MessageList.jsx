@@ -9,6 +9,30 @@ import { useSelectedConversation } from "../../hooks/useSelectedConversation";
 import { useChatStore } from "../../store/useChatStore";
 import { formatMessageTime } from "../../lib/utils";
 
+function formatDateHeading(dateStr) {
+  if (!dateStr) return "Today";
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return "Today";
+  const now = new Date();
+  const isSameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (isSameDay) return "Today";
+
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (
+    d.getFullYear() === yesterday.getFullYear() &&
+    d.getMonth() === yesterday.getMonth() &&
+    d.getDate() === yesterday.getDate()
+  ) {
+    return "Yesterday";
+  }
+
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
 export function MessageList() {
   const { activeConversation, activeConversationId } = useSelectedConversation();
   const pinnedMessages = useChatStore((state) => state.pinnedMessages);
@@ -47,10 +71,12 @@ export function MessageList() {
     useChatStore.setState({ searchMessagesQuery: value });
   };
 
+  const typingNames = activeConversation?.typingNames || [];
+
   return (
     <div className="relative flex flex-1 flex-col overflow-hidden">
       {isSearchOpen ? (
-        <div className="border-b border-border bg-surface/80 p-2.5 backdrop-blur-xs">
+        <div className="ca-glass-panel border-b border-[var(--ca-glass-border)] p-3">
           <div className="flex items-center gap-2">
             <SearchField
               aria-label="Search messages"
@@ -60,7 +86,7 @@ export function MessageList() {
             >
               <SearchField.Group>
                 <SearchField.SearchIcon />
-                <SearchField.Input placeholder="Search messages..." />
+                <SearchField.Input placeholder="Search messages in this chat..." />
                 {searchMessagesQuery ? <SearchField.ClearButton /> : null}
               </SearchField.Group>
             </SearchField>
@@ -75,26 +101,28 @@ export function MessageList() {
             </Button>
           </div>
           {searchMessagesQuery.trim() ? (
-            <div className="mt-2 max-h-48 space-y-1 overflow-y-auto">
+            <div className="ca-scroll mt-2 max-h-48 space-y-1 overflow-y-auto">
               {isSearchingMessages ? (
-                <p className="py-2 text-center text-xs text-muted">Searching...</p>
+                <p className="py-2 text-center text-xs text-[var(--ca-text-muted)]">Searching...</p>
               ) : searchResults.length === 0 ? (
-                <p className="py-2 text-center text-xs text-muted">No matching messages found.</p>
+                <p className="py-2 text-center text-xs text-[var(--ca-text-muted)]">
+                  No matching messages found.
+                </p>
               ) : (
                 searchResults.map((result) => (
                   <button
                     key={result._id}
                     type="button"
                     onClick={() => jumpToMessage(result.conversationId, result._id)}
-                    className="flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-background"
+                    className="flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-[var(--ca-glass-hover)]"
                   >
                     <div className="min-w-0 flex-1">
                       <span className="font-semibold">
                         {result.senderId?.fullName || "User"}:{" "}
                       </span>
-                      <span className="truncate text-muted">{result.text}</span>
+                      <span className="truncate text-[var(--ca-text-secondary)]">{result.text}</span>
                     </div>
-                    <span className="shrink-0 text-[10px] text-muted">
+                    <span className="shrink-0 text-[10px] text-[var(--ca-text-muted)]">
                       {formatMessageTime(result.createdAt)}
                     </span>
                   </button>
@@ -106,10 +134,10 @@ export function MessageList() {
       ) : null}
 
       {activeConversation && isPinsPanelOpen ? (
-        <div className="border-b border-border bg-surface/80 px-3 py-2 backdrop-blur-xs">
+        <div className="ca-glass-panel border-b border-[var(--ca-glass-border)] px-3 py-2.5">
           <div className="mb-1.5 flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-semibold">
-              <PinIcon className="size-3.5 text-accent" />
+              <PinIcon className="size-3.5 text-[var(--ca-accent-secondary)]" />
               Pinned Messages ({pinnedMessages.length})
             </span>
             <Button
@@ -123,16 +151,18 @@ export function MessageList() {
             </Button>
           </div>
           {pinnedMessages.length === 0 ? (
-            <p className="py-1 text-xs text-muted">No pinned messages in this conversation.</p>
+            <p className="py-1 text-xs text-[var(--ca-text-muted)]">
+              No pinned messages in this conversation.
+            </p>
           ) : (
-            <div className="max-h-36 space-y-1 overflow-y-auto">
+            <div className="ca-scroll max-h-36 space-y-1 overflow-y-auto">
               {pinnedMessages.map((pin) => {
                 const msg = pin.messageId;
                 if (!msg) return null;
                 return (
                   <div
                     key={msg._id}
-                    className="flex items-center justify-between gap-2 rounded-lg bg-background/70 px-2.5 py-1.5 text-xs"
+                    className="flex items-center justify-between gap-2 rounded-lg bg-[var(--ca-bg-deep)]/70 px-2.5 py-1.5 text-xs"
                   >
                     <button
                       type="button"
@@ -146,7 +176,7 @@ export function MessageList() {
                     <button
                       type="button"
                       onClick={() => unpinMessage(activeConversationId, msg._id)}
-                      className="shrink-0 text-[11px] font-medium text-muted hover:text-foreground"
+                      className="shrink-0 text-[11px] font-medium text-[var(--ca-text-muted)] hover:text-[var(--ca-text-primary)]"
                     >
                       Unpin
                     </button>
@@ -161,22 +191,58 @@ export function MessageList() {
       {activeConversation ? (
         <div
           ref={messagesScrollRef}
-          className="flex flex-1 flex-col gap-1.5 overflow-y-auto overscroll-contain px-2 py-3 sm:px-3 sm:py-4"
+          className="ca-scroll flex flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-3 py-4 sm:px-5"
         >
-          <p className="mb-3 text-center text-[11px] font-medium uppercase tracking-wide text-muted">
-            Today
-          </p>
-          {activeConversation.messages.map((message) =>
-            message.messageType === "SYSTEM" ? (
-              <GroupSystemMessage key={message.id} message={message} />
-            ) : (
-              <MessageBubble
-                key={message.id}
-                message={message}
-                isHighlighted={String(highlightedMessageId) === String(message.id)}
-              />
-            ),
-          )}
+          {activeConversation.messages.map((message, idx) => {
+            const label = formatDateHeading(message.createdAt);
+            const prevLabel =
+              idx > 0
+                ? formatDateHeading(activeConversation.messages[idx - 1]?.createdAt)
+                : "";
+            const showDate = idx === 0 || label !== prevLabel;
+
+            return (
+              <div key={message.id} className="space-y-2">
+                {showDate ? (
+                  <div className="my-2 flex justify-center">
+                    <span className="rounded-full border border-[var(--ca-glass-border)] bg-[var(--ca-bg-deep)]/70 px-3 py-0.5 text-[11px] font-medium text-[var(--ca-text-muted)]">
+                      {label}
+                    </span>
+                  </div>
+                ) : null}
+
+                {message.messageType === "SYSTEM" ? (
+                  <GroupSystemMessage message={message} />
+                ) : (
+                  <MessageBubble
+                    message={message}
+                    isHighlighted={String(highlightedMessageId) === String(message.id)}
+                  />
+                )}
+              </div>
+            );
+          })}
+
+          {typingNames.length > 0 ? (
+            <div className="flex items-center gap-2 pt-1 text-xs text-[var(--ca-accent-cyan)]">
+              <span className="flex gap-1">
+                <span className="size-1.5 animate-bounce rounded-full bg-[var(--ca-accent-cyan)]" />
+                <span
+                  className="size-1.5 animate-bounce rounded-full bg-[var(--ca-accent-cyan)]"
+                  style={{ animationDelay: "120ms" }}
+                />
+                <span
+                  className="size-1.5 animate-bounce rounded-full bg-[var(--ca-accent-cyan)]"
+                  style={{ animationDelay: "240ms" }}
+                />
+              </span>
+              <span>
+                {typingNames.length === 1
+                  ? `${typingNames[0]} is typing...`
+                  : `${typingNames.length} people typing...`}
+              </span>
+            </div>
+          ) : null}
         </div>
       ) : (
         <NoConversationPlaceholder />

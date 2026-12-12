@@ -1,18 +1,18 @@
-import User from "../models/user.model.js";
-import Message from "../models/message.model.js";
-import Conversation from "../models/conversation.model.js";
-import ConversationMember from "../models/conversationMember.model.js";
+import prisma from "../lib/prisma.js";
 import { hasImageKitConfig, uploadChatMedia } from "../lib/imagekit.js";
 import { getUserRoom, io } from "../lib/socket.js";
-import { findOrCreateDirectConversation } from "./conversation.controller.js";
+import { formatUser } from "../lib/id.js";
+import { findOrCreateDirectConversation, formatMessage } from "../services/conversation.service.js";
+import { createMessage } from "../services/message.service.js";
 
 export async function getUsersForSidebar(req, res) {
   try {
-    const loggedInUserId = req.user._id;
-
-    const filteredUsers = await User.find({ _id: { $ne: loggedInUserId } }).select("-clerkId");
-
-    res.status(200).json(filteredUsers);
+    const loggedInUserId = String(req.user._id);
+    const users = await prisma.user.findMany({
+      where: { id: { not: loggedInUserId }, isActive: true },
+      orderBy: { fullName: "asc" },
+    });
+    res.status(200).json(users.map((u) => formatUser(u)));
   } catch (error) {
     console.error("Error in getUsersForSidebar:", error.message);
     res.status(500).json({ message: "Internal server error" });
@@ -21,43 +21,36 @@ export async function getUsersForSidebar(req, res) {
 
 export async function getConversationsForSidebar(req, res) {
   try {
-    const loggedInUserId = req.user._id;
+    const loggedInUserId = String(req.user._id);
 
-    const myMemberships = await ConversationMember.find({
-      userId: loggedInUserId,
-      isActive: true,
-    })
-      .select("conversationId")
-      .lean();
+    const memberships = await prisma.conversationMember.findMany({
+      where: {
+        userId: loggedInUserId,
+        isActive: true,
+        conversation: { type: "DIRECT", isActive: true },
+      },
+      include: {
+        conversation: {
+          include: {
+            members: {
+              where: { userId: { not: loggedInUserId }, isActive: true },
+              include: { user: true },
+            },
+          },
+        },
+      },
+    });
 
-    if (myMemberships.length === 0) {
-      return res.status(200).json([]);
-    }
+    memberships.sort((a, b) => {
+      const aTime = a.conversation.lastMessageAt || a.conversation.updatedAt;
+      const bTime = b.conversation.lastMessageAt || b.conversation.updatedAt;
+      return new Date(bTime) - new Date(aTime);
+    });
 
-    const conversationIds = myMemberships.map((m) => m.conversationId);
-    const directConversations = await Conversation.find({
-      _id: { $in: conversationIds },
-      type: "DIRECT",
-      isActive: true,
-    })
-      .sort({ lastMessageAt: -1, updatedAt: -1 })
-      .lean();
-
-    const peerMembers = await ConversationMember.find({
-      conversationId: { $in: directConversations.map((c) => c._id) },
-      userId: { $ne: loggedInUserId },
-      isActive: true,
-    })
-      .populate("userId", "-clerkId")
-      .lean();
-
-    const peerByConvId = new Map(
-      peerMembers.map((m) => [String(m.conversationId), m.userId]),
-    );
-
-    const peers = directConversations
-      .map((conv) => peerByConvId.get(String(conv._id)))
-      .filter(Boolean);
+    const peers = memberships
+      .map((m) => m.conversation.members[0]?.user)
+      .filter(Boolean)
+      .map((u) => formatUser(u));
 
     res.status(200).json(peers);
   } catch (error) {
@@ -69,16 +62,16 @@ export async function getConversationsForSidebar(req, res) {
 export async function getMessages(req, res) {
   try {
     const { id: userToChatId } = req.params;
-    const myId = req.user._id;
+    const myId = String(req.user._id);
 
     const { conversation } = await findOrCreateDirectConversation(myId, userToChatId);
 
-    const messages = await Message.find({
-      conversationId: conversation._id,
-      deletedAt: null,
-    }).sort({ createdAt: 1 });
+    const messages = await prisma.message.findMany({
+      where: { conversationId: conversation.id, deletedAt: null },
+      orderBy: { createdAt: "asc" },
+    });
 
-    res.status(200).json(messages);
+    res.status(200).json(messages.map(formatMessage));
   } catch (error) {
     console.error("Error in getMessages:", error.message);
     res.status(500).json({ message: "Internal server error" });
@@ -89,7 +82,7 @@ export async function sendMessage(req, res) {
   try {
     const { text } = req.body;
     const { id: receiverId } = req.params;
-    const senderId = req.user._id;
+    const senderId = String(req.user._id);
 
     const { conversation } = await findOrCreateDirectConversation(senderId, receiverId);
 
@@ -112,8 +105,8 @@ export async function sendMessage(req, res) {
       }
     }
 
-    const newMessage = await Message.create({
-      conversationId: conversation._id,
+    const newMessage = await createMessage({
+      conversationId: conversation.id,
       senderId,
       text,
       image: imageUrl,
@@ -121,14 +114,7 @@ export async function sendMessage(req, res) {
       messageType,
     });
 
-    await Conversation.updateOne(
-      { _id: conversation._id },
-      { $set: { lastMessage: newMessage._id, lastMessageAt: newMessage.createdAt } },
-    );
-
-    // Deliver the message to all active tabs/devices in the receiver's user room
     io.to(getUserRoom(receiverId)).emit("newMessage", newMessage);
-
     res.status(201).json(newMessage);
   } catch (error) {
     console.error("Error in sendMessage:", error.message);

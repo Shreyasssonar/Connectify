@@ -1,5 +1,4 @@
-import GuestParticipant from "../models/guestParticipant.model.js";
-import Meeting from "../models/meeting.model.js";
+import prisma from "./prisma.js";
 import { SlidingWindowRateLimiter } from "./socketAuth.js";
 
 export function getMeetingGuestRoom(meetingId) {
@@ -22,16 +21,17 @@ export function disconnectGuestSockets(ioInstance, guestId, reasonEvent = null, 
 export async function revokeMeetingGuestSessions(ioInstance, meetingId) {
   if (!meetingId) return;
   const now = new Date();
-  await GuestParticipant.updateMany(
-    {
+  await prisma.guestParticipant.updateMany({
+    where: {
       meetingId,
-      status: { $in: ["PENDING", "WAITING", "ADMITTED", "JOINED"] },
+      status: { in: ["PENDING", "WAITING", "ADMITTED", "JOINED"] },
     },
-    {
-      $set: { status: "EXPIRED", leftAt: now },
-      $inc: { tokenVersion: 1 },
+    data: {
+      status: "EXPIRED",
+      leftAt: now,
+      tokenVersion: { increment: 1 },
     },
-  );
+  });
 
   if (ioInstance) {
     const room = getMeetingGuestRoom(meetingId);
@@ -45,8 +45,12 @@ export async function revokeMeetingGuestSessions(ioInstance, meetingId) {
 
 export function createGuestSignalingManager({
   ioInstance,
-  findGuestByGuestId = (guestId) => GuestParticipant.findOne({ guestId }),
-  findMeetingById = (meetingId) => Meeting.findById(meetingId),
+  findGuestByGuestId = (guestId) =>
+    prisma.guestParticipant.findUnique({ where: { guestId } }),
+  findMeetingById = (meetingId) =>
+    prisma.meeting.findUnique({ where: { id: meetingId } }),
+  updateGuestByGuestId = (guestId, data) =>
+    prisma.guestParticipant.updateMany({ where: { guestId }, data }),
 } = {}) {
   const limiter = new SlidingWindowRateLimiter({ maxRequests: 40, windowMs: 10_000 });
 
@@ -70,10 +74,12 @@ export function createGuestSignalingManager({
           return;
         }
         if (guest.status === "ADMITTED" || guest.status === "JOINED") {
-          guest.status = "JOINED";
-          guest.joinedAt = guest.joinedAt || new Date();
-          guest.lastSeenAt = new Date();
-          await guest.save();
+          const now = new Date();
+          await updateGuestByGuestId(guestId, {
+            status: "JOINED",
+            joinedAt: guest.joinedAt || now,
+            lastSeenAt: now,
+          });
 
           ioInstance.to(getMeetingGuestRoom(meetingId)).emit("guest:participant-joined", {
             meetingId,
@@ -89,7 +95,7 @@ export function createGuestSignalingManager({
     socket.on("guest:heartbeat", async () => {
       if (!limiter.isAllowed(socket.id)) return;
       try {
-        await GuestParticipant.updateOne({ guestId }, { $set: { lastSeenAt: new Date() } });
+        await updateGuestByGuestId(guestId, { lastSeenAt: new Date() });
       } catch {
         // Non-fatal
       }
@@ -99,10 +105,10 @@ export function createGuestSignalingManager({
       if (!limiter.isAllowed(socket.id)) return;
       try {
         const now = new Date();
-        await GuestParticipant.updateOne(
-          { guestId, meetingId },
-          { $set: { status: "LEFT", leftAt: now, lastSeenAt: now } },
-        );
+        await prisma.guestParticipant.updateMany({
+          where: { guestId, meetingId },
+          data: { status: "LEFT", leftAt: now, lastSeenAt: now },
+        });
         ioInstance.to(getMeetingGuestRoom(meetingId)).emit("guest:participant-left", {
           meetingId,
           guestId,

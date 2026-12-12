@@ -1,23 +1,23 @@
-import { useWallpaper } from "../context/wallpaper";
-import { useChatStore } from "../store/useChatStore";
-import { useAuthStore } from "../store/useAuthStore";
-import { useSelectedConversation } from "../hooks/useSelectedConversation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { AppShell } from "../components/layout/AppShell";
 import ChatSidebar from "../components/chat/ChatSidebar";
 import { ChatHeader } from "../components/chat/ChatHeader";
 import { MessageList } from "../components/chat/MessageList";
 import { ChatComposer } from "../components/chat/ChatComposer";
 import { ForwardMessageModal } from "../components/chat/ForwardMessageModal";
 import { CreateGroupModal } from "../components/chat/CreateGroupModal";
-import { GroupInfoPanel } from "../components/chat/GroupInfoPanel";
+import { RightInfoPanel } from "../components/chat/RightInfoPanel";
 import { IncomingCallModal } from "../components/call/IncomingCallModal";
 import { OutgoingCallModal } from "../components/call/OutgoingCallModal";
 import { ActiveCallScreen } from "../components/call/ActiveCallScreen";
 import { CallHistory } from "../components/call/CallHistory";
+import { useChatStore } from "../store/useChatStore";
+import { useAuthStore } from "../store/useAuthStore";
 import { useCallStore } from "../store/useCallStore";
+import { useSelectedConversation } from "../hooks/useSelectedConversation";
 
-function ChatPage() {
-  const { frameStyle } = useWallpaper();
+function ChatPage({ initialFilter = "all" }) {
+  const [isInfoPanelOpen, setIsInfoPanelOpen] = useState(true);
 
   const getConversations = useChatStore((state) => state.getConversations);
   const getMessages = useChatStore((state) => state.getMessages);
@@ -60,7 +60,6 @@ function ChatPage() {
     getPinnedMessages(activeConversationId);
     subscribeToMessages(activeConversationId);
 
-    // cleanup
     return () => unsubscribeFromMessages();
   }, [
     getMessages,
@@ -72,29 +71,41 @@ function ChatPage() {
   ]);
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden p-2 sm:p-3 md:p-8" style={frameStyle}>
-      <div className="mx-auto flex w-full max-w-6xl flex-1 overflow-hidden rounded-2xl border border-border bg-background text-foreground">
-        <ChatSidebar />
+    <AppShell
+      fullBleed
+      title={initialFilter === "groups" ? "Groups" : "Chats"}
+      hideMobileBottomNav={Boolean(!isLargeScreen && activeConversationId)}
+    >
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <ChatSidebar initialFilter={initialFilter} />
 
         <div
-          className={`flex-1 flex-col overflow-hidden ${
+          className={`flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ca-bg-deep)]/40 ${
             !isLargeScreen && !activeConversationId ? "hidden lg:flex" : "flex"
           }`}
         >
-          <ChatHeader />
+          <ChatHeader
+            isInfoPanelOpen={isInfoPanelOpen}
+            onToggleInfoPanel={() => setIsInfoPanelOpen((v) => !v)}
+          />
           <MessageList />
 
           {activeConversation ? <ChatComposer /> : null}
         </div>
-        <GroupInfoPanel />
+
+        <RightInfoPanel
+          isOpen={isInfoPanelOpen}
+          onClose={() => setIsInfoPanelOpen(false)}
+        />
       </div>
+
       <ForwardMessageModal />
       <CreateGroupModal />
       <IncomingCallModal />
       <OutgoingCallModal />
       <ActiveCallScreen />
       <CallHistory />
-    </div>
+    </AppShell>
   );
 }
 export default ChatPage;

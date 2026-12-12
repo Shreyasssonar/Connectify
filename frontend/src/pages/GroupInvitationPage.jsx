@@ -79,14 +79,18 @@ export default function GroupInvitationPage() {
   };
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-background p-4 text-foreground">
-      <div className="w-full max-w-md rounded-2xl border border-border bg-surface p-6 text-center shadow-xl">
+    <div className="ca-aurora-canvas flex min-h-dvh items-center justify-center p-4 text-[var(--ca-text-primary)]">
+      <div className="ca-glass-elevated w-full max-w-md rounded-3xl p-7 text-center">
         {error ? (
           <>
             <UsersIcon className="mx-auto mb-3 size-10 text-muted" />
             <h1 className="text-lg font-semibold">Invitation Unavailable</h1>
             <p className="mt-1 text-sm text-muted">{error}</p>
-            <Button className="mt-5" variant="primary" onPress={() => navigate("/")}>
+            <Button
+              className="ca-btn-gradient mt-5 rounded-xl font-semibold"
+              variant="primary"
+              onPress={() => navigate("/")}
+            >
               Go to Connectify
             </Button>
           </>
@@ -109,6 +113,7 @@ export default function GroupInvitationPage() {
                 <Button
                   variant="primary"
                   fullWidth
+                  className="ca-btn-gradient rounded-xl font-semibold"
                   onPress={() => {
                     setActiveConversationId(preview.group._id);
                     navigate("/");

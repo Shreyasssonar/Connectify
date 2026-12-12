@@ -1,7 +1,5 @@
-import mongoose from "mongoose";
-import Meeting from "../models/meeting.model.js";
-import MeetingParticipant from "../models/meetingParticipant.model.js";
-import User from "../models/user.model.js";
+import prisma from "./prisma.js";
+import { isValidId } from "./id.js";
 import { canInviteToMeeting } from "./meetingHelpers.js";
 import { getUserRoom } from "./presence.js";
 import { SlidingWindowRateLimiter } from "./socketAuth.js";
@@ -12,19 +10,35 @@ import { SlidingWindowRateLimiter } from "./socketAuth.js";
  */
 export function createMeetingSignalingManager({
   ioInstance,
-  findMeetingById = (id) => Meeting.findById(id),
-  findParticipant = (meetingId, userId) => MeetingParticipant.findOne({ meetingId, userId }),
+  findMeetingById = (id) => prisma.meeting.findUnique({ where: { id } }),
+  findParticipant = (meetingId, userId) =>
+    prisma.meetingParticipant.findUnique({
+      where: { meetingId_userId: { meetingId, userId } },
+    }),
+  updateParticipant = (meetingId, userId, data) =>
+    prisma.meetingParticipant.update({
+      where: { meetingId_userId: { meetingId, userId } },
+      data,
+    }),
   findParticipants = (meetingId) =>
-    MeetingParticipant.find({ meetingId, status: { $ne: "REMOVED" } })
-      .select("userId")
-      .lean(),
-  upsertInvitedParticipant = (meetingId, targetUserId, invitedBy) =>
-    MeetingParticipant.updateOne(
-      { meetingId, userId: targetUserId },
-      { $set: { role: "PARTICIPANT", status: "INVITED", invitedBy } },
-      { upsert: true },
-    ),
-  findUserById = (id) => User.findById(id).select("_id fullName").lean(),
+    prisma.meetingParticipant.findMany({
+      where: { meetingId, status: { not: "REMOVED" } },
+      select: { userId: true },
+    }),
+  upsertInvitedParticipant = (meetingId, targetUserId, invitedById) =>
+    prisma.meetingParticipant.upsert({
+      where: { meetingId_userId: { meetingId, userId: targetUserId } },
+      update: { role: "PARTICIPANT", status: "INVITED", invitedById },
+      create: {
+        meetingId,
+        userId: targetUserId,
+        role: "PARTICIPANT",
+        status: "INVITED",
+        invitedById,
+      },
+    }),
+  findUserById = (id) =>
+    prisma.user.findUnique({ where: { id }, select: { id: true, fullName: true } }),
 } = {}) {
   const limiter = new SlidingWindowRateLimiter({ maxRequests: 40, windowMs: 10_000 });
 
@@ -50,11 +64,7 @@ export function createMeetingSignalingManager({
       const meetingId = typeof payload?.meetingId === "string" ? payload.meetingId.trim() : "";
       const targetUserId = typeof payload?.userId === "string" ? payload.userId.trim() : "";
 
-      if (
-        !mongoose.Types.ObjectId.isValid(meetingId) ||
-        !mongoose.Types.ObjectId.isValid(targetUserId) ||
-        targetUserId === userId
-      ) {
+      if (!isValidId(meetingId) || !isValidId(targetUserId) || targetUserId === userId) {
         return;
       }
 
@@ -87,12 +97,11 @@ export function createMeetingSignalingManager({
     });
 
     async function handleInviteResponse(meetingId, status) {
-      if (!mongoose.Types.ObjectId.isValid(meetingId)) return;
+      if (!isValidId(meetingId)) return;
       const participant = await findParticipant(meetingId, userId);
       if (!participant || participant.status === "REMOVED") return;
 
-      participant.status = status;
-      await participant.save();
+      await updateParticipant(meetingId, userId, { status });
 
       await broadcastToParticipants(meetingId, "meeting:invitation-updated", {
         meetingId,
@@ -116,7 +125,7 @@ export function createMeetingSignalingManager({
     socket.on("meeting:join", async (payload) => {
       if (!limiter.isAllowed(socket.id)) return;
       const meetingId = typeof payload?.meetingId === "string" ? payload.meetingId.trim() : "";
-      if (!mongoose.Types.ObjectId.isValid(meetingId)) return;
+      if (!isValidId(meetingId)) return;
 
       try {
         const [meeting, participant] = await Promise.all([
@@ -126,10 +135,11 @@ export function createMeetingSignalingManager({
         if (!meeting || ["ENDED", "CANCELLED", "EXPIRED"].includes(meeting.status)) return;
         if (!participant || participant.status === "REMOVED") return;
 
-        participant.status = "JOINED";
-        participant.joinedAt = new Date();
-        participant.leftAt = null;
-        await participant.save();
+        await updateParticipant(meetingId, userId, {
+          status: "JOINED",
+          joinedAt: new Date(),
+          leftAt: null,
+        });
 
         await broadcastToParticipants(meetingId, "meeting:participant-joined", {
           meetingId,
@@ -143,7 +153,7 @@ export function createMeetingSignalingManager({
     socket.on("meeting:leave", async (payload) => {
       if (!limiter.isAllowed(socket.id)) return;
       const meetingId = typeof payload?.meetingId === "string" ? payload.meetingId.trim() : "";
-      if (!mongoose.Types.ObjectId.isValid(meetingId)) return;
+      if (!isValidId(meetingId)) return;
 
       try {
         const participant = await findParticipant(meetingId, userId);
@@ -153,11 +163,11 @@ export function createMeetingSignalingManager({
         const extra = participant.joinedAt
           ? Math.max(0, Math.round((now.getTime() - new Date(participant.joinedAt).getTime()) / 1000))
           : 0;
-        participant.status = "LEFT";
-        participant.leftAt = now;
-        participant.attendanceDurationSeconds =
-          (participant.attendanceDurationSeconds || 0) + extra;
-        await participant.save();
+        await updateParticipant(meetingId, userId, {
+          status: "LEFT",
+          leftAt: now,
+          attendanceDurationSeconds: (participant.attendanceDurationSeconds || 0) + extra,
+        });
 
         await broadcastToParticipants(meetingId, "meeting:participant-left", {
           meetingId,

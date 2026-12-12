@@ -1,19 +1,19 @@
-import mongoose from "mongoose";
+import prisma from "./prisma.js";
 
 export async function connectDB() {
   try {
-    const mongoUri = process.env.MONGO_URI;
-
-    if (!mongoUri) {
-      throw new Error("MONGO_URI is required");
+    if (!process.env.DATABASE_URL) {
+      throw new Error("DATABASE_URL environment variable is required");
     }
 
-    const conn = await mongoose.connect(mongoUri);
-
-    console.log("MongoDB connected", conn.connection.host);
+    await prisma.$queryRaw`SELECT 1`;
+    console.log("PostgreSQL (Neon) connected via Prisma");
   } catch (error) {
-    console.error("MongoDB connection error:", error.message);
+    console.error("PostgreSQL connection error:", error.message);
     process.exit(1);
-    // 1 means failed, 0 means success
   }
+}
+
+export async function disconnectDB() {
+  await prisma.$disconnect();
 }

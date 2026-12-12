@@ -1,7 +1,5 @@
 import { WebhookReceiver } from "livekit-server-sdk";
-import GuestParticipant from "../models/guestParticipant.model.js";
-import Meeting from "../models/meeting.model.js";
-import MeetingParticipant from "../models/meetingParticipant.model.js";
+import prisma from "../lib/prisma.js";
 import { getLiveKitConfig } from "../lib/livekit.js";
 
 const processedWebhookIds = new Set();
@@ -20,7 +18,8 @@ export function createLiveKitWebhookHandler({
     const { apiKey, apiSecret } = getLiveKitConfig();
     return new WebhookReceiver(apiKey, apiSecret);
   },
-  findMeetingByRoom = (roomName) => Meeting.findOne({ livekitRoomName: roomName }),
+  findMeetingByRoom = (roomName) =>
+    prisma.meeting.findFirst({ where: { livekitRoomName: roomName } }),
 } = {}) {
   return async function handleLiveKitWebhook(req, res) {
     try {
@@ -55,61 +54,76 @@ export function createLiveKitWebhookHandler({
         return res.status(200).json({ ok: true });
       }
 
+      const meetingId = meeting._id || meeting.id;
       const now = new Date();
       const identity = event.participant?.identity || "";
 
       switch (event.event) {
         case "room_started":
           if (meeting.status === "SCHEDULED") {
-            meeting.status = "LIVE";
-            meeting.actualStartedAt = meeting.actualStartedAt || now;
-            await meeting.save();
+            await prisma.meeting.update({
+              where: { id: meetingId },
+              data: {
+                status: "LIVE",
+                actualStartedAt: meeting.actualStartedAt || now,
+              },
+            });
           }
           break;
 
         case "room_finished":
           if (meeting.status === "LIVE") {
-            meeting.status = "ENDED";
-            meeting.actualEndedAt = meeting.actualEndedAt || now;
-            await meeting.save();
+            await prisma.meeting.update({
+              where: { id: meetingId },
+              data: {
+                status: "ENDED",
+                actualEndedAt: meeting.actualEndedAt || now,
+              },
+            });
           }
           break;
 
         case "participant_joined":
           if (identity.startsWith("user:")) {
             const userId = identity.slice(5);
-            await MeetingParticipant.updateOne(
-              { meetingId: meeting._id, userId, status: { $ne: "REMOVED" } },
-              { $set: { status: "JOINED", joinedAt: now, leftAt: null } },
-            );
+            await prisma.meetingParticipant.updateMany({
+              where: { meetingId, userId, status: { not: "REMOVED" } },
+              data: { status: "JOINED", joinedAt: now, leftAt: null },
+            });
           } else if (identity.startsWith("guest:")) {
             const guestId = identity.slice(6);
-            await GuestParticipant.updateOne(
-              { meetingId: meeting._id, guestId, status: { $in: ["ADMITTED", "JOINED"] } },
-              { $set: { status: "JOINED", joinedAt: now, lastSeenAt: now } },
-            );
+            await prisma.guestParticipant.updateMany({
+              where: { meetingId, guestId, status: { in: ["ADMITTED", "JOINED"] } },
+              data: { status: "JOINED", joinedAt: now, lastSeenAt: now },
+            });
           }
           break;
 
         case "participant_left":
           if (identity.startsWith("user:")) {
             const userId = identity.slice(5);
-            const part = await MeetingParticipant.findOne({ meetingId: meeting._id, userId });
+            const part = await prisma.meetingParticipant.findFirst({
+              where: { meetingId, userId },
+            });
             if (part && part.status === "JOINED") {
               const extra = part.joinedAt
                 ? Math.max(0, Math.round((now.getTime() - new Date(part.joinedAt).getTime()) / 1000))
                 : 0;
-              part.status = "LEFT";
-              part.leftAt = now;
-              part.attendanceDurationSeconds = (part.attendanceDurationSeconds || 0) + extra;
-              await part.save();
+              await prisma.meetingParticipant.update({
+                where: { id: part.id },
+                data: {
+                  status: "LEFT",
+                  leftAt: now,
+                  attendanceDurationSeconds: (part.attendanceDurationSeconds || 0) + extra,
+                },
+              });
             }
           } else if (identity.startsWith("guest:")) {
             const guestId = identity.slice(6);
-            await GuestParticipant.updateOne(
-              { meetingId: meeting._id, guestId, status: "JOINED" },
-              { $set: { status: "LEFT", leftAt: now, lastSeenAt: now } },
-            );
+            await prisma.guestParticipant.updateMany({
+              where: { meetingId, guestId, status: "JOINED" },
+              data: { status: "LEFT", leftAt: now, lastSeenAt: now },
+            });
           }
           break;
 

@@ -10,6 +10,13 @@ import MeetingJoinPage from "./pages/MeetingJoinPage";
 import MeetingGuestJoinPage from "./pages/MeetingGuestJoinPage";
 import MeetingRoomPage from "./pages/MeetingRoomPage";
 import UserSearchPage from "./pages/UserSearchPage";
+import ContactsPage from "./pages/ContactsPage";
+import CallsPage from "./pages/CallsPage";
+import NotificationsPage from "./pages/NotificationsPage";
+import SavedMessagesPage from "./pages/SavedMessagesPage";
+import MediaFilesPage from "./pages/MediaFilesPage";
+import ProfilePage from "./pages/ProfilePage";
+import SettingsPage from "./pages/SettingsPage";
 import { useAuth } from "@clerk/react";
 import PageLoader from "./components/PageLoader";
 import { useAuthStore } from "./store/useAuthStore";
@@ -21,10 +28,6 @@ import { Toaster } from "react-hot-toast";
 function App() {
   const { isSignedIn, isLoaded, getToken, sessionId } = useAuth();
 
-  // option 1
-  // const { checkAuth, isCheckingAuth, clearAuth } = useAuthStore();
-
-  // option 2 - better for performance
   const clearAuth = useAuthStore((state) => state.clearAuth);
   const checkAuth = useAuthStore((state) => state.checkAuth);
   const isCheckingAuth = useAuthStore((state) => state.isCheckingAuth);
@@ -49,37 +52,32 @@ function App() {
 
   if (!isLoaded || (isSignedIn && isCheckingAuth)) return <PageLoader />;
 
+  const guard = (element) => (isSignedIn ? element : <Navigate to="/auth" replace />);
+
   return (
     <ThemeProvider>
       <WallpaperProvider>
         <Routes>
-          <Route path="/" element={isSignedIn ? <ChatPage /> : <Navigate to={"/auth"} replace />} />
+          <Route path="/" element={guard(<ChatPage />)} />
+          <Route path="/groups" element={guard(<ChatPage initialFilter="groups" />)} />
+          <Route path="/contacts" element={guard(<ContactsPage />)} />
+          <Route path="/calls" element={guard(<CallsPage />)} />
+          <Route path="/notifications" element={guard(<NotificationsPage />)} />
+          <Route path="/saved" element={guard(<SavedMessagesPage />)} />
+          <Route path="/media" element={guard(<MediaFilesPage />)} />
+          <Route path="/profile" element={guard(<ProfilePage />)} />
+          <Route path="/settings" element={guard(<SettingsPage />)} />
           <Route
             path="/auth"
-            element={!isSignedIn ? <AuthPage /> : <Navigate to={"/"} replace />}
+            element={!isSignedIn ? <AuthPage /> : <Navigate to="/" replace />}
           />
           <Route path="/invite/:token" element={<GroupInvitationPage />} />
-          <Route
-            path="/meetings"
-            element={isSignedIn ? <MeetingsPage /> : <Navigate to={"/auth"} replace />}
-          />
-          <Route
-            path="/meetings/:meetingId"
-            element={isSignedIn ? <MeetingDetailsPage /> : <Navigate to={"/auth"} replace />}
-          />
-          <Route
-            path="/meetings/:meetingId/room"
-            element={isSignedIn ? <MeetingRoomPage /> : <Navigate to={"/auth"} replace />}
-          />
-          <Route
-            path="/meetings/join/:meetingCode"
-            element={isSignedIn ? <MeetingJoinPage /> : <Navigate to={"/auth"} replace />}
-          />
+          <Route path="/meetings" element={guard(<MeetingsPage />)} />
+          <Route path="/meetings/:meetingId" element={guard(<MeetingDetailsPage />)} />
+          <Route path="/meetings/:meetingId/room" element={guard(<MeetingRoomPage />)} />
+          <Route path="/meetings/join/:meetingCode" element={guard(<MeetingJoinPage />)} />
           <Route path="/guest/join/:token" element={<MeetingGuestJoinPage />} />
-          <Route
-            path="/find-people"
-            element={isSignedIn ? <UserSearchPage /> : <Navigate to={"/auth"} replace />}
-          />
+          <Route path="/find-people" element={guard(<UserSearchPage />)} />
         </Routes>
         <Toaster />
       </WallpaperProvider>

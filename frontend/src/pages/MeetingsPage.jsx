@@ -1,7 +1,8 @@
 import { Button } from "@heroui/react";
-import { ArrowLeftIcon, CalendarPlusIcon, VideoIcon } from "lucide-react";
+import { CalendarPlusIcon, VideoIcon } from "lucide-react";
 import { useEffect } from "react";
-import { Link, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
+import { AppShell } from "../components/layout/AppShell";
 import { useMeetingStore } from "../store/useMeetingStore";
 import { useChatStore } from "../store/useChatStore";
 import { MeetingCard } from "../components/meetings/MeetingCard";
@@ -42,52 +43,75 @@ export default function MeetingsPage() {
   };
 
   return (
-    <div className="min-h-dvh bg-background p-4 text-foreground sm:p-6">
-      <div className="mx-auto max-w-5xl space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
-          <div className="flex items-center gap-3">
-            <Link
-              to="/"
-              className="inline-flex items-center gap-1 rounded-xl border border-border px-3 py-1.5 text-xs font-medium hover:bg-surface"
-            >
-              <ArrowLeftIcon className="size-3.5" /> Chats
-            </Link>
-            <h1 className="text-xl font-bold">Meetings</h1>
+    <AppShell
+      title="Meetings"
+      description="Start instant video rooms, schedule meetings, and manage invitations."
+      headerActions={
+        <div className="flex items-center gap-2">
+          <Button
+            variant="primary"
+            size="sm"
+            className="ca-btn-gradient rounded-xl text-xs font-semibold"
+            onPress={() => setInstantModalOpen(true)}
+          >
+            <VideoIcon className="size-3.5" />
+            <span className="hidden sm:inline">Start Instant</span>
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="rounded-xl border border-[var(--ca-glass-border)] bg-[var(--ca-glass-bg)] text-xs font-semibold"
+            onPress={() => setScheduleModalOpen(true)}
+          >
+            <CalendarPlusIcon className="size-3.5" />
+            <span className="hidden sm:inline">Schedule</span>
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-5">
+        <div className="ca-glass-card flex flex-wrap items-center justify-between gap-3 p-4">
+          <div className="flex flex-wrap gap-2">
+            {FILTERS.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => fetchMeetings(f.id, 1)}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                  activeFilter === f.id
+                    ? "ca-btn-gradient text-white"
+                    : "border border-[var(--ca-glass-border)] bg-[var(--ca-bg-deep)]/60 text-[var(--ca-text-secondary)] hover:text-[var(--ca-text-primary)]"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="primary" size="sm" onPress={() => setInstantModalOpen(true)}>
-              <VideoIcon className="size-4" /> Start Instant Meeting
+          <div className="flex items-center gap-2 sm:hidden">
+            <Button
+              variant="primary"
+              size="sm"
+              className="ca-btn-gradient rounded-xl text-xs"
+              onPress={() => setInstantModalOpen(true)}
+            >
+              <VideoIcon className="size-3.5" /> Instant
             </Button>
             <Button variant="secondary" size="sm" onPress={() => setScheduleModalOpen(true)}>
-              <CalendarPlusIcon className="size-4" /> Schedule Meeting
+              <CalendarPlusIcon className="size-3.5" /> Schedule
             </Button>
           </div>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          {FILTERS.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => fetchMeetings(f.id, 1)}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
-                activeFilter === f.id
-                  ? "bg-accent text-accent-foreground"
-                  : "bg-surface text-muted hover:text-foreground"
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
         </div>
 
         {isMeetingsLoading ? (
-          <p className="py-12 text-center text-sm text-muted">Loading meetings...</p>
+          <div className="ca-glass-card py-12 text-center text-sm text-[var(--ca-text-secondary)]">
+            Loading meetings...
+          </div>
         ) : meetings.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border p-10 text-center">
-            <p className="text-sm font-medium">No meetings found for this filter.</p>
-            <p className="mt-1 text-xs text-muted">
+          <div className="ca-glass-card border-dashed p-10 text-center">
+            <VideoIcon className="mx-auto mb-3 size-10 text-[var(--ca-accent-secondary)]" />
+            <p className="text-sm font-semibold">No meetings found for this filter.</p>
+            <p className="mt-1 text-xs text-[var(--ca-text-secondary)]">
               Start an instant meeting or schedule one for later.
             </p>
           </div>
@@ -122,6 +146,6 @@ export default function MeetingsPage() {
 
       <InstantMeetingModal />
       <ScheduleMeetingModal />
-    </div>
+    </AppShell>
   );
 }

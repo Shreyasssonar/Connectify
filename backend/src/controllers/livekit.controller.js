@@ -1,6 +1,5 @@
-import GuestParticipant from "../models/guestParticipant.model.js";
-import Meeting from "../models/meeting.model.js";
-import MeetingParticipant from "../models/meetingParticipant.model.js";
+import prisma from "../lib/prisma.js";
+import { isValidId } from "../lib/id.js";
 import { computeEffectiveGuestPermissions } from "../lib/guestAuth.js";
 import { disconnectGuestSockets, getGuestPersonalRoom } from "../lib/guestSignaling.js";
 import {
@@ -17,7 +16,6 @@ import {
   createLiveKitParticipantToken,
 } from "../lib/livekitToken.js";
 import { io } from "../lib/socket.js";
-import { isValidObjectId } from "./conversation.controller.js";
 import { clearActiveScreenShareIfOwned } from "./meetingModeration.controller.js";
 
 export function computeEffectiveUserPermissions(meeting, participant) {
@@ -38,6 +36,7 @@ export function computeEffectiveUserPermissions(meeting, participant) {
     canChat: settings.allowParticipantChat !== false,
   };
 }
+
 function isMeetingJoinableNow(meeting) {
   if (!meeting) return false;
   if (meeting.status === "LIVE") return true;
@@ -55,14 +54,15 @@ export async function generateUserLiveKitToken(req, res) {
 
     const { meetingId } = req.params;
     const user = req.user;
+    const userId = String(user._id);
 
-    if (!isValidObjectId(meetingId)) {
+    if (!isValidId(meetingId)) {
       return res.status(400).json({ message: "Invalid meeting ID" });
     }
 
     const [meeting, participant] = await Promise.all([
-      Meeting.findById(meetingId),
-      MeetingParticipant.findOne({ meetingId, userId: user._id }),
+      prisma.meeting.findUnique({ where: { id: meetingId } }),
+      prisma.meetingParticipant.findFirst({ where: { meetingId, userId } }),
     ]);
 
     if (!meeting) {
@@ -82,7 +82,7 @@ export async function generateUserLiveKitToken(req, res) {
     }
 
     const roomName = await ensureMeetingLiveKitRoom(meeting);
-    const identity = buildUserLiveKitIdentity(user._id);
+    const identity = buildUserLiveKitIdentity(userId);
     const permissions = computeEffectiveUserPermissions(meeting, participant);
 
     const token = await createLiveKitParticipantToken({
@@ -161,39 +161,51 @@ export async function generateGuestLiveKitToken(req, res) {
 export async function updateParticipantMediaPermissions(req, res) {
   try {
     const { meetingId, participantId } = req.params;
-    const actor = req.user;
+    const actorId = String(req.user._id);
 
-    if (!isValidObjectId(meetingId)) {
+    if (!isValidId(meetingId)) {
       return res.status(400).json({ message: "Invalid meeting ID" });
     }
 
     const [meeting, actorParticipant] = await Promise.all([
-      Meeting.findById(meetingId),
-      MeetingParticipant.findOne({ meetingId, userId: actor._id, status: { $ne: "REMOVED" } }),
+      prisma.meeting.findUnique({ where: { id: meetingId } }),
+      prisma.meetingParticipant.findFirst({
+        where: { meetingId, userId: actorId, status: { not: "REMOVED" } },
+      }),
     ]);
 
     if (!meeting) return res.status(404).json({ message: "Meeting not found" });
-    if (!actorParticipant || (actorParticipant.role !== "HOST" && actorParticipant.role !== "CO_HOST")) {
+    if (
+      !actorParticipant ||
+      (actorParticipant.role !== "HOST" && actorParticipant.role !== "CO_HOST")
+    ) {
       return res.status(403).json({ message: "Only host or co-host can update media permissions" });
     }
 
-    // Check if target is a GuestParticipant (by guestId)
-    const guest = await GuestParticipant.findOne({ meetingId, guestId: participantId });
+    const guest = await prisma.guestParticipant.findFirst({
+      where: { meetingId, guestId: participantId },
+    });
     if (guest) {
+      const nextPermissions = { ...(guest.permissions || {}) };
       if (req.body?.canUseMicrophone !== undefined) {
-        guest.permissions.canUseMicrophone = Boolean(req.body.canUseMicrophone);
+        nextPermissions.canUseMicrophone = Boolean(req.body.canUseMicrophone);
       }
       if (req.body?.canUseCamera !== undefined) {
-        guest.permissions.canUseCamera = Boolean(req.body.canUseCamera);
+        nextPermissions.canUseCamera = Boolean(req.body.canUseCamera);
       }
       if (req.body?.canShareScreen !== undefined) {
-        guest.permissions.canShareScreen = Boolean(req.body.canShareScreen);
+        nextPermissions.canShareScreen = Boolean(req.body.canShareScreen);
       }
       if (req.body?.canChat !== undefined) {
-        guest.permissions.canChat = Boolean(req.body.canChat);
+        nextPermissions.canChat = Boolean(req.body.canChat);
       }
 
-      const effective = computeEffectiveGuestPermissions(meeting, guest);
+      const updatedGuest = await prisma.guestParticipant.update({
+        where: { id: guest.id },
+        data: { permissions: nextPermissions },
+      });
+
+      const effective = computeEffectiveGuestPermissions(meeting, updatedGuest);
       if (meeting.livekitRoomName && hasLiveKitConfig()) {
         await updateLiveKitParticipantPermissions(
           meeting.livekitRoomName,
@@ -201,7 +213,6 @@ export async function updateParticipantMediaPermissions(req, res) {
           effective,
         );
       }
-      await guest.save();
 
       io.to(getGuestPersonalRoom(guest.guestId)).emit("guest:permission-updated", {
         meetingId: String(meetingId),
@@ -221,28 +232,39 @@ export async function updateParticipantMediaPermissions(req, res) {
 export async function disconnectParticipantFromRoom(req, res) {
   try {
     const { meetingId, participantId } = req.params;
-    const actor = req.user;
+    const actorId = String(req.user._id);
 
-    if (!isValidObjectId(meetingId)) {
+    if (!isValidId(meetingId)) {
       return res.status(400).json({ message: "Invalid meeting ID" });
     }
 
     const [meeting, actorParticipant] = await Promise.all([
-      Meeting.findById(meetingId),
-      MeetingParticipant.findOne({ meetingId, userId: actor._id, status: { $ne: "REMOVED" } }),
+      prisma.meeting.findUnique({ where: { id: meetingId } }),
+      prisma.meetingParticipant.findFirst({
+        where: { meetingId, userId: actorId, status: { not: "REMOVED" } },
+      }),
     ]);
 
     if (!meeting) return res.status(404).json({ message: "Meeting not found" });
-    if (!actorParticipant || (actorParticipant.role !== "HOST" && actorParticipant.role !== "CO_HOST")) {
+    if (
+      !actorParticipant ||
+      (actorParticipant.role !== "HOST" && actorParticipant.role !== "CO_HOST")
+    ) {
       return res.status(403).json({ message: "Only host or co-host can disconnect participants" });
     }
 
-    const guest = await GuestParticipant.findOne({ meetingId, guestId: participantId });
+    const guest = await prisma.guestParticipant.findFirst({
+      where: { meetingId, guestId: participantId },
+    });
     if (guest) {
-      guest.status = "REMOVED";
-      guest.removedAt = new Date();
-      guest.tokenVersion += 1;
-      await guest.save();
+      await prisma.guestParticipant.update({
+        where: { id: guest.id },
+        data: {
+          status: "REMOVED",
+          removedAt: new Date(),
+          tokenVersion: { increment: 1 },
+        },
+      });
 
       const guestIdentity = buildGuestLiveKitIdentity(guest.guestId);
       if (meeting.livekitRoomName) {
@@ -256,15 +278,18 @@ export async function disconnectParticipantFromRoom(req, res) {
       return res.status(200).json({ message: "Guest disconnected from meeting" });
     }
 
-    if (isValidObjectId(participantId)) {
-      const target = await MeetingParticipant.findOne({ meetingId, userId: participantId });
+    if (isValidId(participantId)) {
+      const target = await prisma.meetingParticipant.findFirst({
+        where: { meetingId, userId: participantId },
+      });
       if (!target) return res.status(404).json({ message: "Participant not found" });
       if (target.role === "HOST") {
         return res.status(403).json({ message: "Cannot disconnect the host" });
       }
-      target.status = "REMOVED";
-      target.leftAt = new Date();
-      await target.save();
+      await prisma.meetingParticipant.update({
+        where: { id: target.id },
+        data: { status: "REMOVED", leftAt: new Date() },
+      });
 
       const userIdentity = buildUserLiveKitIdentity(participantId);
       if (meeting.livekitRoomName) {

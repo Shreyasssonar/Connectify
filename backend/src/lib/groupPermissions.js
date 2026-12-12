@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
-import Conversation from "../models/conversation.model.js";
-import ConversationMember from "../models/conversationMember.model.js";
-import Message from "../models/message.model.js";
+import { getActiveMemberIds } from "../services/conversation.service.js";
+import { createMessage } from "../services/message.service.js";
 import { getUserRoom, io } from "./socket.js";
 
 export function hashInvitationToken(rawToken) {
@@ -124,29 +123,17 @@ export async function createSystemMessage({
 
   const text = buildSystemMessageText({ event, actorName, targetName, meta });
 
-  const message = await Message.create({
+  const message = await createMessage({
     conversationId,
-    senderId: actor._id,
+    senderId: String(actor._id),
     text,
     messageType: "SYSTEM",
     systemData,
-    status: "SENT",
   });
 
-  await Conversation.updateOne(
-    { _id: conversationId },
-    { $set: { lastMessage: message._id, lastMessageAt: message.createdAt } },
-  );
-
   if (emitToRooms) {
-    const activeMembers = await ConversationMember.find({
-      conversationId,
-      isActive: true,
-    })
-      .select("userId")
-      .lean();
-
-    const rooms = activeMembers.map((m) => getUserRoom(m.userId));
+    const activeMemberIds = await getActiveMemberIds(conversationId);
+    const rooms = activeMemberIds.map((id) => getUserRoom(id));
     if (rooms.length > 0) {
       io.to(rooms).emit("newMessage", message);
     }

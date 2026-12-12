@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
-import GuestParticipant from "../models/guestParticipant.model.js";
-import Meeting from "../models/meeting.model.js";
+import prisma from "./prisma.js";
 
 const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString("hex");
 const DEFAULT_GUEST_TOKEN_TTL_SECONDS = 3600;
@@ -96,8 +95,10 @@ export function verifyGuestToken(token) {
 export async function validateGuestSessionFromToken(
   token,
   {
-    findGuestByGuestId = (guestId) => GuestParticipant.findOne({ guestId }),
-    findMeetingById = (meetingId) => Meeting.findById(meetingId),
+    findGuestByGuestId = (guestId) =>
+      prisma.guestParticipant.findUnique({ where: { guestId } }),
+    findMeetingById = (meetingId) =>
+      prisma.meeting.findUnique({ where: { id: meetingId } }),
   } = {},
 ) {
   const payload = verifyGuestToken(token);

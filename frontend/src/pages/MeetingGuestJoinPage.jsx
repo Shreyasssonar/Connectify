@@ -3,6 +3,7 @@ import { useAuth, useClerk } from "@clerk/react";
 import { UsersIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
+import { AppLogo } from "../components/AppLogo";
 import { useGuestMeetingStore } from "../store/useGuestMeetingStore";
 import { GuestEntryForm } from "../components/guest/GuestEntryForm";
 import { GuestWaitingRoom } from "../components/guest/GuestWaitingRoom";
@@ -91,8 +92,12 @@ export default function MeetingGuestJoinPage() {
   }
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-background p-4 text-foreground">
-      <div className="w-full max-w-md rounded-2xl border border-border bg-surface p-6 shadow-xl">
+    <div className="ca-aurora-canvas flex min-h-dvh items-center justify-center p-4 text-[var(--ca-text-primary)]">
+      <div className="ca-glass-elevated w-full max-w-md rounded-3xl p-7">
+        <div className="mb-5 flex justify-center">
+          <AppLogo size={42} className="rounded-2xl shadow-md" />
+        </div>
+
         {terminalReason === "EXPIRED" ? (
           <GuestSessionExpired />
         ) : terminalReason ? (
@@ -114,20 +119,19 @@ export default function MeetingGuestJoinPage() {
           />
         ) : error ? (
           <div className="space-y-3 text-center">
-            <UsersIcon className="mx-auto size-10 text-muted" />
+            <UsersIcon className="mx-auto size-10 text-[var(--ca-text-muted)]" />
             <h1 className="text-lg font-bold">Invitation Unavailable</h1>
-            <p className="text-sm text-muted">{error}</p>
+            <p className="text-sm text-[var(--ca-text-secondary)]">{error}</p>
           </div>
         ) : invitationPreview?.meeting ? (
           <div className="space-y-4 text-center">
-            <UsersIcon className="mx-auto size-10 text-accent" />
             <div>
               <h1 className="text-xl font-bold">{invitationPreview.meeting.title}</h1>
-              <p className="mt-1 text-xs text-muted">
+              <p className="mt-1 text-xs text-[var(--ca-text-secondary)]">
                 Hosted by {invitationPreview.meeting.hostName}
               </p>
               {invitationPreview.meeting.description ? (
-                <p className="mt-2 text-sm text-muted">
+                <p className="mt-2 text-sm text-[var(--ca-text-secondary)]">
                   {invitationPreview.meeting.description}
                 </p>
               ) : null}
@@ -135,7 +139,7 @@ export default function MeetingGuestJoinPage() {
 
             {mode === "choice" ? (
               <div className="space-y-2.5 pt-2">
-                <p className="pb-1 text-sm text-muted">
+                <p className="pb-1 text-sm text-[var(--ca-text-secondary)]">
                   Welcome! How would you like to join?
                 </p>
                 <Button variant="secondary" fullWidth onPress={handleLoginOption}>
@@ -144,7 +148,12 @@ export default function MeetingGuestJoinPage() {
                 <Button variant="secondary" fullWidth onPress={handleRegisterOption}>
                   Create an Account
                 </Button>
-                <Button variant="primary" fullWidth onPress={() => setMode("guest-form")}>
+                <Button
+                  variant="primary"
+                  fullWidth
+                  className="ca-btn-gradient rounded-xl font-semibold"
+                  onPress={() => setMode("guest-form")}
+                >
                   Join as Guest
                 </Button>
               </div>

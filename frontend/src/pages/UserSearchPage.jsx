@@ -1,6 +1,7 @@
-import { ArrowLeftIcon, LoaderIcon } from "lucide-react";
+import { LoaderIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
+import { AppShell } from "../components/layout/AppShell";
 import { useUserDiscoveryStore } from "../store/useUserDiscoveryStore";
 import { useChatStore } from "../store/useChatStore";
 import { UserSearchInput } from "../components/users/UserSearchInput";
@@ -49,35 +50,30 @@ export default function UserSearchPage() {
   };
 
   return (
-    <div className="min-h-dvh bg-background p-4 text-foreground sm:p-6">
-      <div className="mx-auto max-w-3xl space-y-5">
-        <div className="flex items-center justify-between gap-3 border-b border-border pb-4">
-          <div className="flex items-center gap-3">
-            <Link
-              to="/"
-              className="inline-flex items-center gap-1 rounded-xl border border-border px-3 py-1.5 text-xs font-medium hover:bg-surface"
-            >
-              <ArrowLeftIcon className="size-3.5" /> Chats
-            </Link>
-            <h1 className="text-xl font-bold">Find People</h1>
-          </div>
+    <AppShell
+      title="Discover People"
+      description="Find Connectify users by name, username, or email and start a conversation."
+    >
+      <div className="mx-auto max-w-4xl space-y-5">
+        <div className="ca-glass-card p-4">
+          <UserSearchInput value={query} onChange={setQuery} />
         </div>
 
-        <UserSearchInput value={query} onChange={setQuery} />
-
         {error ? (
-          <div className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm text-danger">
+          <div className="rounded-2xl border border-[var(--ca-danger)]/30 bg-[var(--ca-danger)]/10 p-3.5 text-sm text-[var(--ca-danger)]">
             {error}
           </div>
         ) : null}
 
         {isLoading && results.length === 0 ? (
-          <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted">
-            <LoaderIcon className="size-4 animate-spin text-accent" />
+          <div className="ca-glass-card flex items-center justify-center gap-2 py-12 text-sm text-[var(--ca-text-secondary)]">
+            <LoaderIcon className="size-4 animate-spin text-[var(--ca-accent-primary)]" />
             <span>Searching Connectify users...</span>
           </div>
         ) : results.length === 0 ? (
-          <EmptyUserSearch hasQuery={Boolean(query.trim())} />
+          <div className="ca-glass-card p-6">
+            <EmptyUserSearch hasQuery={Boolean(query.trim())} />
+          </div>
         ) : (
           <UserSearchResults
             users={results}
@@ -97,6 +93,6 @@ export default function UserSearchPage() {
         onStartChat={handleStartChat}
         onClose={() => setSelectedProfile(null)}
       />
-    </div>
+    </AppShell>
   );
 }

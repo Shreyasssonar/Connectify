@@ -2,19 +2,19 @@ import { MessageCircleIcon } from "lucide-react";
 
 export function NoConversationPlaceholder() {
   return (
-    <div className="flex min-h-48 flex-1 flex-col items-center justify-center gap-4 px-4 py-12 text-center sm:gap-5 sm:px-8 sm:py-16">
+    <div className="flex min-h-60 flex-1 flex-col items-center justify-center gap-4 px-6 py-12 text-center">
       <div
-        className="flex size-22 items-center justify-center rounded-3xl bg-accent-soft"
+        className="ca-glass-card flex size-20 items-center justify-center rounded-3xl"
         aria-hidden
       >
-        <MessageCircleIcon className="size-10 text-accent" strokeWidth={1.25} />
+        <MessageCircleIcon className="size-9 text-[var(--ca-accent-secondary)]" strokeWidth={1.5} />
       </div>
-      <div className="max-w-76 space-y-2">
-        <h2 className="text-[16px] font-semibold tracking-tight sm:text-[17px]">
-          Select a chat to start
+      <div className="max-w-xs space-y-1.5">
+        <h2 className="text-base font-semibold tracking-tight text-[var(--ca-text-primary)]">
+          Select a conversation
         </h2>
-        <p className="text-[13px] leading-relaxed text-muted">
-          Pick a conversation from the list on the left to read messages and reply.
+        <p className="text-xs leading-relaxed text-[var(--ca-text-secondary)]">
+          Choose a chat or group from the list to view messages, share media, or start a call.
         </p>
       </div>
     </div>

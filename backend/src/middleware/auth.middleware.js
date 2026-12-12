@@ -1,5 +1,5 @@
 import { clerkClient, getAuth } from "@clerk/express";
-import User from "../models/user.model.js";
+import { findUserByClerkId, upsertUserFromClerk } from "../services/user.service.js";
 
 async function syncUserFromClerk(clerkId) {
   try {
@@ -26,19 +26,13 @@ async function syncUserFromClerk(clerkId) {
         ? clerkUser.username.trim().toLowerCase()
         : undefined;
 
-    const updateDoc = {
+    return await upsertUserFromClerk({
       clerkId,
       email: normalizedEmail,
       fullName,
       profilePic: clerkUser.imageUrl || "",
-      ...(normalizedUsername ? { username: normalizedUsername } : {}),
-    };
-
-    return await User.findOneAndUpdate(
-      { $or: [{ clerkId }, { email: normalizedEmail }] },
-      { $set: updateDoc },
-      { upsert: true, returnDocument: "after" },
-    );
+      username: normalizedUsername,
+    });
   } catch (err) {
     console.error("Failed to auto-sync Clerk user:", err.message);
     return null;
@@ -54,7 +48,7 @@ export async function protectRoute(req, res, next) {
       return;
     }
 
-    let user = await User.findOne({ clerkId: userId });
+    let user = await findUserByClerkId(userId);
 
     if (!user) {
       user = await syncUserFromClerk(userId);

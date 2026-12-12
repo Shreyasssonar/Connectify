@@ -1,25 +1,22 @@
 import { APP_NAME, AppLogo } from "../AppLogo";
-import { ThemePresetPicker } from "../ThemePresetPicker";
 import { ThemeToggle } from "../ThemeToggle";
-import { WallpaperPicker } from "../WallpaperPicker";
 
 function AuthHeader() {
   return (
-    <header className="sticky top-0 z-10 flex shrink-0 items-center gap-2 border-b border-black/10 bg-[#F6F6F6]/95 px-3 py-2 backdrop-blur-md dark:border-white/10 dark:bg-[#1C1C1E]/95">
-      <div className="flex flex-1 items-center gap-2.5 px-1">
-        <AppLogo size={30} className="rounded-[7px]" alt="" />
-
+    <header className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ca-glass-border)] bg-[var(--ca-bg-deep)]/70 px-4 py-3 backdrop-blur-md sm:px-6">
+      <div className="flex items-center gap-3">
+        <AppLogo size={34} className="rounded-xl shadow-md" alt="" />
         <div>
-          <p className="truncate text-[15px] font-semibold leading-tight">{APP_NAME}</p>
-          <p className="truncate text-xs text-[#8E8E93] dark:text-[#98989D]">Private session</p>
+          <p className="truncate text-base font-bold tracking-tight text-[var(--ca-text-primary)]">
+            {APP_NAME}
+          </p>
+          <p className="truncate text-xs text-[var(--ca-text-secondary)]">
+            Complete Communication Platform
+          </p>
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-0.5">
-        <WallpaperPicker />
-
-        <ThemePresetPicker />
-
+      <div className="flex shrink-0 items-center gap-2">
         <ThemeToggle />
       </div>
     </header>

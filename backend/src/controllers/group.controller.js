@@ -1,87 +1,34 @@
-import mongoose from "mongoose";
-import Conversation, {
+import prisma from "../lib/prisma.js";
+import {
   DEFAULT_MAX_GROUP_MEMBERS,
   GROUP_VISIBILITIES,
   PERMISSION_POLICIES,
   REMOVE_PERMISSION_POLICIES,
-} from "../models/conversation.model.js";
-import ConversationMember from "../models/conversationMember.model.js";
-import GroupInvitation from "../models/groupInvitation.model.js";
-import User from "../models/user.model.js";
+} from "../lib/constants.js";
 import { hasImageKitConfig, uploadChatMedia } from "../lib/imagekit.js";
-import { getUserRoom, io, presenceManager } from "../lib/socket.js";
+import { getUserRoom, io } from "../lib/socket.js";
 import {
   canAddMembers,
   canEditGroupInfo,
   canRemoveMembers,
   createSystemMessage,
 } from "../lib/groupPermissions.js";
-import { isValidObjectId } from "./conversation.controller.js";
+import { isValidId } from "../lib/id.js";
+import { getActiveMemberIds } from "../services/conversation.service.js";
+import {
+  createGroupTransaction,
+  deactivateGroupTransaction,
+  formatGroupWithMembers,
+  requireGroupMembership,
+  transferGroupOwnership,
+} from "../services/group.service.js";
 
-async function requireGroupMembership(groupId, userId) {
-  if (!isValidObjectId(groupId)) {
-    return { errorStatus: 400, errorMessage: "Invalid group ID" };
-  }
-
-  const group = await Conversation.findOne({ _id: groupId, type: "GROUP", isActive: true });
-  if (!group) {
-    return { errorStatus: 404, errorMessage: "Group not found" };
-  }
-
-  const membership = await ConversationMember.findOne({
-    conversationId: groupId,
-    userId,
-    isActive: true,
-  });
-
-  if (!membership) {
-    return { errorStatus: 403, errorMessage: "Access denied: not an active group member" };
-  }
-
-  return { group, membership };
-}
-
-export async function formatGroupWithMembers(groupDoc) {
-  const group = groupDoc.toObject ? groupDoc.toObject() : groupDoc;
-  const memberDocs = await ConversationMember.find({
-    conversationId: group._id,
-    isActive: true,
-  })
-    .populate("userId", "-clerkId")
-    .lean();
-
-  const members = memberDocs.map((m) => {
-    const user = m.userId || {};
-    const uid = String(user._id || m.userId);
-    return {
-      _id: user._id || m.userId,
-      fullName: user.fullName || "",
-      email: user.email || "",
-      profilePic: user.profilePic || "",
-      role: m.role,
-      joinedAt: m.joinedAt,
-      lastReadAt: m.lastReadAt,
-      isOnline: presenceManager.isUserOnline(uid),
-    };
-  });
-
-  return {
-    ...group,
-    members,
-    memberCount: members.length,
-  };
-}
+export { formatGroupWithMembers };
 
 export async function emitToGroupMembers(groupId, event, payload, extraUserIds = []) {
-  const activeMembers = await ConversationMember.find({
-    conversationId: groupId,
-    isActive: true,
-  })
-    .select("userId")
-    .lean();
-
+  const activeMemberIds = await getActiveMemberIds(groupId);
   const uniqueIds = new Set([
-    ...activeMembers.map((m) => String(m.userId)),
+    ...activeMemberIds.map((id) => String(id)),
     ...extraUserIds.map((id) => String(id)),
   ]);
 
@@ -94,6 +41,7 @@ export async function emitToGroupMembers(groupId, event, payload, extraUserIds =
 export async function createGroup(req, res) {
   try {
     const creator = req.user;
+    const creatorId = String(creator._id);
     const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
     const description =
       typeof req.body?.description === "string" ? req.body.description.trim() : "";
@@ -118,9 +66,9 @@ export async function createGroup(req, res) {
       ? [...new Set(rawMemberIds.map((id) => String(id).trim()).filter(Boolean))]
       : [];
 
-    const otherMemberIds = candidateIds.filter((id) => id !== String(creator._id));
+    const otherMemberIds = candidateIds.filter((id) => id !== creatorId);
     for (const id of otherMemberIds) {
-      if (!isValidObjectId(id)) {
+      if (!isValidId(id)) {
         return res.status(400).json({ message: `Invalid member user ID: ${id}` });
       }
     }
@@ -133,9 +81,10 @@ export async function createGroup(req, res) {
     }
 
     if (otherMemberIds.length > 0) {
-      const existingUsers = await User.find({ _id: { $in: otherMemberIds } })
-        .select("_id")
-        .lean();
+      const existingUsers = await prisma.user.findMany({
+        where: { id: { in: otherMemberIds } },
+        select: { id: true },
+      });
       if (existingUsers.length !== otherMemberIds.length) {
         return res.status(400).json({ message: "One or more selected users do not exist" });
       }
@@ -149,47 +98,23 @@ export async function createGroup(req, res) {
       avatarUrl = await uploadChatMedia(req.file);
     }
 
-    const group = await Conversation.create({
-      type: "GROUP",
+    const group = await createGroupTransaction({
       name,
       description,
       avatar: avatarUrl,
-      createdBy: creator._id,
-      admins: [],
-      isActive: true,
+      creatorId,
+      otherMemberIds,
     });
 
-    const now = new Date();
-    const memberDocs = [
-      {
-        conversationId: group._id,
-        userId: creator._id,
-        role: "OWNER",
-        joinedAt: now,
-        lastReadAt: now,
-        isActive: true,
-      },
-      ...otherMemberIds.map((uid) => ({
-        conversationId: group._id,
-        userId: uid,
-        role: "MEMBER",
-        joinedAt: now,
-        lastReadAt: now,
-        isActive: true,
-      })),
-    ];
-
-    await ConversationMember.insertMany(memberDocs);
-
     await createSystemMessage({
-      conversationId: group._id,
+      conversationId: group.id,
       actor: creator,
       event: "GROUP_CREATED",
       emitToRooms: false,
     });
 
     const formatted = await formatGroupWithMembers(group);
-    await emitToGroupMembers(group._id, "group:created", formatted);
+    await emitToGroupMembers(group.id, "group:created", formatted);
 
     return res.status(201).json(formatted);
   } catch (error) {
@@ -203,7 +128,7 @@ export async function getGroup(req, res) {
     const { groupId } = req.params;
     const { group, errorStatus, errorMessage } = await requireGroupMembership(
       groupId,
-      req.user._id,
+      String(req.user._id),
     );
     if (errorStatus) {
       return res.status(errorStatus).json({ message: errorMessage });
@@ -223,7 +148,7 @@ export async function updateGroup(req, res) {
     const actor = req.user;
     const { group, membership, errorStatus, errorMessage } = await requireGroupMembership(
       groupId,
-      actor._id,
+      String(actor._id),
     );
     if (errorStatus) {
       return res.status(errorStatus).json({ message: errorMessage });
@@ -249,6 +174,7 @@ export async function updateGroup(req, res) {
       return res.status(403).json({ message: "Only owners and admins can update group settings" });
     }
 
+    const updates = {};
     const eventsToLog = [];
 
     if (req.body?.name !== undefined) {
@@ -257,7 +183,7 @@ export async function updateGroup(req, res) {
         return res.status(400).json({ message: "Group name must be between 1 and 100 characters" });
       }
       if (nextName !== group.name) {
-        group.name = nextName;
+        updates.name = nextName;
         eventsToLog.push({ event: "GROUP_NAME_CHANGED", meta: { name: nextName } });
       }
     }
@@ -268,7 +194,7 @@ export async function updateGroup(req, res) {
         return res.status(400).json({ message: "Description must be at most 500 characters" });
       }
       if (nextDesc !== group.description) {
-        group.description = nextDesc;
+        updates.description = nextDesc;
         eventsToLog.push({ event: "GROUP_DESCRIPTION_CHANGED" });
       }
     }
@@ -277,10 +203,10 @@ export async function updateGroup(req, res) {
       if (!hasImageKitConfig()) {
         return res.status(500).json({ message: "Media upload is not configured" });
       }
-      group.avatar = await uploadChatMedia(req.file);
+      updates.avatar = await uploadChatMedia(req.file);
       eventsToLog.push({ event: "GROUP_AVATAR_CHANGED" });
     } else if (req.body?.avatar !== undefined) {
-      group.avatar = String(req.body.avatar || "").trim();
+      updates.avatar = String(req.body.avatar || "").trim();
       eventsToLog.push({ event: "GROUP_AVATAR_CHANGED" });
     }
 
@@ -290,8 +216,7 @@ export async function updateGroup(req, res) {
         return res.status(400).json({ message: "Invalid settings payload" });
       }
 
-      // Only OWNER can change whoCanRemoveMembers or whoCanEditInfo to OWNER_ONLY
-      const nextSettings = { ...(group.settings?.toObject ? group.settings.toObject() : group.settings) };
+      const nextSettings = { ...(group.settings || {}) };
 
       if (incoming.allowMemberMessages !== undefined) {
         nextSettings.allowMemberMessages = Boolean(incoming.allowMemberMessages);
@@ -333,23 +258,26 @@ export async function updateGroup(req, res) {
         nextSettings.visibility = incoming.visibility;
       }
 
-      group.settings = nextSettings;
+      updates.settings = nextSettings;
       eventsToLog.push({ event: "GROUP_SETTINGS_UPDATED" });
     }
 
-    await group.save();
+    const updatedGroup = await prisma.conversation.update({
+      where: { id: group.id },
+      data: updates,
+    });
 
     for (const item of eventsToLog) {
       await createSystemMessage({
-        conversationId: group._id,
+        conversationId: group.id,
         actor,
         event: item.event,
         meta: item.meta,
       });
     }
 
-    const formatted = await formatGroupWithMembers(group);
-    await emitToGroupMembers(group._id, "group:updated", formatted);
+    const formatted = await formatGroupWithMembers(updatedGroup);
+    await emitToGroupMembers(group.id, "group:updated", formatted);
 
     return res.status(200).json(formatted);
   } catch (error) {
@@ -361,9 +289,10 @@ export async function updateGroup(req, res) {
 export async function deleteGroup(req, res) {
   try {
     const { groupId } = req.params;
+    const actorId = String(req.user._id);
     const { group, membership, errorStatus, errorMessage } = await requireGroupMembership(
       groupId,
-      req.user._id,
+      actorId,
     );
     if (errorStatus) {
       return res.status(errorStatus).json({ message: errorMessage });
@@ -373,32 +302,18 @@ export async function deleteGroup(req, res) {
       return res.status(403).json({ message: "Only the group owner can deactivate the group" });
     }
 
-    const activeMembers = await ConversationMember.find({
-      conversationId: groupId,
-      isActive: true,
-    })
-      .select("userId")
-      .lean();
-    const memberIds = activeMembers.map((m) => String(m.userId));
-
-    await Promise.all([
-      Conversation.updateOne({ _id: groupId }, { $set: { isActive: false } }),
-      ConversationMember.updateMany({ conversationId: groupId }, { $set: { isActive: false } }),
-      GroupInvitation.updateMany(
-        { conversationId: groupId, isRevoked: false },
-        { $set: { isRevoked: true, revokedAt: new Date(), revokedBy: req.user._id } },
-      ),
-    ]);
+    const memberIds = await getActiveMemberIds(groupId);
+    await deactivateGroupTransaction(groupId, actorId);
 
     const rooms = memberIds.map((id) => getUserRoom(id));
     if (rooms.length > 0) {
       io.to(rooms).emit("group:updated", {
-        _id: String(group._id),
+        _id: String(group.id),
         isActive: false,
       });
     }
 
-    return res.status(200).json({ message: "Group deactivated", groupId: String(group._id) });
+    return res.status(200).json({ message: "Group deactivated", groupId: String(group.id) });
   } catch (error) {
     console.error("Error in deleteGroup:", error.message);
     return res.status(500).json({ message: "Internal server error" });
@@ -412,7 +327,7 @@ export async function getGroupMembers(req, res) {
 
     const { group, errorStatus, errorMessage } = await requireGroupMembership(
       groupId,
-      req.user._id,
+      String(req.user._id),
     );
     if (errorStatus) {
       return res.status(errorStatus).json({ message: errorMessage });
@@ -439,7 +354,7 @@ export async function addGroupMembers(req, res) {
     const actor = req.user;
     const { group, membership, errorStatus, errorMessage } = await requireGroupMembership(
       groupId,
-      actor._id,
+      String(actor._id),
     );
     if (errorStatus) {
       return res.status(errorStatus).json({ message: errorMessage });
@@ -457,14 +372,19 @@ export async function addGroupMembers(req, res) {
       return res.status(400).json({ message: "Provide at least one userId" });
     }
     for (const id of userIds) {
-      if (!isValidObjectId(id)) {
+      if (!isValidId(id)) {
         return res.status(400).json({ message: `Invalid user ID: ${id}` });
       }
     }
 
     const [usersToAdd, currentActiveMembers] = await Promise.all([
-      User.find({ _id: { $in: userIds } }).select("-clerkId").lean(),
-      ConversationMember.find({ conversationId: groupId, isActive: true }).lean(),
+      prisma.user.findMany({
+        where: { id: { in: userIds } },
+        select: { id: true, fullName: true, email: true, profilePic: true },
+      }),
+      prisma.conversationMember.findMany({
+        where: { conversationId: groupId, isActive: true },
+      }),
     ]);
 
     if (usersToAdd.length !== userIds.length) {
@@ -472,7 +392,7 @@ export async function addGroupMembers(req, res) {
     }
 
     const activeIds = new Set(currentActiveMembers.map((m) => String(m.userId)));
-    const newUsers = usersToAdd.filter((u) => !activeIds.has(String(u._id)));
+    const newUsers = usersToAdd.filter((u) => !activeIds.has(String(u.id)));
 
     if (newUsers.length === 0) {
       return res.status(409).json({ message: "All selected users are already group members" });
@@ -488,13 +408,20 @@ export async function addGroupMembers(req, res) {
     const now = new Date();
     await Promise.all(
       newUsers.map((u) =>
-        ConversationMember.updateOne(
-          { conversationId: groupId, userId: u._id },
-          {
-            $set: { role: "MEMBER", joinedAt: now, lastReadAt: now, isActive: true },
+        prisma.conversationMember.upsert({
+          where: {
+            conversationId_userId: { conversationId: groupId, userId: u.id },
           },
-          { upsert: true },
-        ),
+          update: { role: "MEMBER", joinedAt: now, lastReadAt: now, isActive: true },
+          create: {
+            conversationId: groupId,
+            userId: u.id,
+            role: "MEMBER",
+            joinedAt: now,
+            lastReadAt: now,
+            isActive: true,
+          },
+        }),
       ),
     );
 
@@ -503,14 +430,14 @@ export async function addGroupMembers(req, res) {
         conversationId: groupId,
         actor,
         event: "MEMBER_ADDED",
-        targetUser: addedUser,
+        targetUser: { _id: addedUser.id, fullName: addedUser.fullName },
       });
     }
 
     const formatted = await formatGroupWithMembers(group);
     await emitToGroupMembers(groupId, "group:member-added", {
       groupId: String(groupId),
-      addedUserIds: newUsers.map((u) => String(u._id)),
+      addedUserIds: newUsers.map((u) => String(u.id)),
       group: formatted,
     });
 
@@ -526,13 +453,13 @@ export async function removeGroupMember(req, res) {
     const { groupId, userId: targetUserId } = req.params;
     const actor = req.user;
 
-    if (!isValidObjectId(targetUserId)) {
+    if (!isValidId(targetUserId)) {
       return res.status(400).json({ message: "Invalid user ID" });
     }
 
     const { group, membership, errorStatus, errorMessage } = await requireGroupMembership(
       groupId,
-      actor._id,
+      String(actor._id),
     );
     if (errorStatus) {
       return res.status(errorStatus).json({ message: errorMessage });
@@ -542,10 +469,8 @@ export async function removeGroupMember(req, res) {
       return res.status(400).json({ message: "Use the leave endpoint to leave the group" });
     }
 
-    const targetMembership = await ConversationMember.findOne({
-      conversationId: groupId,
-      userId: targetUserId,
-      isActive: true,
+    const targetMembership = await prisma.conversationMember.findFirst({
+      where: { conversationId: groupId, userId: targetUserId, isActive: true },
     });
     if (!targetMembership) {
       return res.status(404).json({ message: "Target user is not an active group member" });
@@ -555,17 +480,23 @@ export async function removeGroupMember(req, res) {
       return res.status(403).json({ message: "Not authorized to remove this member" });
     }
 
-    const targetUser = await User.findById(targetUserId).select("fullName").lean();
+    const targetUser = await prisma.user.findUnique({
+      where: { id: targetUserId },
+      select: { fullName: true },
+    });
 
-    targetMembership.isActive = false;
-    targetMembership.role = "MEMBER";
-    await targetMembership.save();
+    await prisma.conversationMember.update({
+      where: { id: targetMembership.id },
+      data: { isActive: false, role: "MEMBER" },
+    });
 
     await createSystemMessage({
       conversationId: groupId,
       actor,
       event: "MEMBER_REMOVED",
-      targetUser: targetUser ? { _id: targetUserId, fullName: targetUser.fullName } : { _id: targetUserId, fullName: "a member" },
+      targetUser: targetUser
+        ? { _id: targetUserId, fullName: targetUser.fullName }
+        : { _id: targetUserId, fullName: "a member" },
     });
 
     const formatted = await formatGroupWithMembers(group);
@@ -596,13 +527,13 @@ export async function updateMemberRole(req, res) {
     if (!["ADMIN", "MEMBER"].includes(nextRole)) {
       return res.status(400).json({ message: "Role must be ADMIN or MEMBER" });
     }
-    if (!isValidObjectId(targetUserId)) {
+    if (!isValidId(targetUserId)) {
       return res.status(400).json({ message: "Invalid user ID" });
     }
 
     const { group, membership, errorStatus, errorMessage } = await requireGroupMembership(
       groupId,
-      actor._id,
+      String(actor._id),
     );
     if (errorStatus) {
       return res.status(errorStatus).json({ message: errorMessage });
@@ -612,10 +543,8 @@ export async function updateMemberRole(req, res) {
       return res.status(403).json({ message: "Only the group owner can change member roles" });
     }
 
-    const targetMembership = await ConversationMember.findOne({
-      conversationId: groupId,
-      userId: targetUserId,
-      isActive: true,
+    const targetMembership = await prisma.conversationMember.findFirst({
+      where: { conversationId: groupId, userId: targetUserId, isActive: true },
     });
     if (!targetMembership) {
       return res.status(404).json({ message: "Target user is not an active member" });
@@ -625,10 +554,15 @@ export async function updateMemberRole(req, res) {
     }
 
     if (targetMembership.role !== nextRole) {
-      targetMembership.role = nextRole;
-      await targetMembership.save();
+      await prisma.conversationMember.update({
+        where: { id: targetMembership.id },
+        data: { role: nextRole },
+      });
 
-      const targetUser = await User.findById(targetUserId).select("fullName").lean();
+      const targetUser = await prisma.user.findUnique({
+        where: { id: targetUserId },
+        select: { fullName: true },
+      });
       await createSystemMessage({
         conversationId: groupId,
         actor,
@@ -661,7 +595,7 @@ export async function leaveGroup(req, res) {
 
     const { group, membership, errorStatus, errorMessage } = await requireGroupMembership(
       groupId,
-      actor._id,
+      String(actor._id),
     );
     if (errorStatus) {
       return res.status(errorStatus).json({ message: errorMessage });
@@ -673,9 +607,10 @@ export async function leaveGroup(req, res) {
       });
     }
 
-    membership.isActive = false;
-    membership.role = "MEMBER";
-    await membership.save();
+    await prisma.conversationMember.update({
+      where: { id: membership.id },
+      data: { isActive: false, role: "MEMBER" },
+    });
 
     await createSystemMessage({
       conversationId: groupId,
@@ -708,13 +643,13 @@ export async function transferOwnership(req, res) {
     const actor = req.user;
     const newOwnerId = typeof req.body?.newOwnerId === "string" ? req.body.newOwnerId.trim() : "";
 
-    if (!isValidObjectId(newOwnerId)) {
+    if (!isValidId(newOwnerId)) {
       return res.status(400).json({ message: "Invalid newOwnerId" });
     }
 
     const { group, membership, errorStatus, errorMessage } = await requireGroupMembership(
       groupId,
-      actor._id,
+      String(actor._id),
     );
     if (errorStatus) {
       return res.status(errorStatus).json({ message: errorMessage });
@@ -728,45 +663,22 @@ export async function transferOwnership(req, res) {
       return res.status(400).json({ message: "You are already the group owner" });
     }
 
-    const targetMembership = await ConversationMember.findOne({
-      conversationId: groupId,
-      userId: newOwnerId,
-      isActive: true,
+    const targetMembership = await prisma.conversationMember.findFirst({
+      where: { conversationId: groupId, userId: newOwnerId, isActive: true },
     });
     if (!targetMembership) {
       return res.status(404).json({ message: "Target user must be an active group member" });
     }
 
-    // Perform demote-then-promote so unique active-OWNER partial index is never violated.
-    const applyTransfer = async (session = null) => {
-      const opts = session ? { session } : undefined;
-      await ConversationMember.updateOne(
-        { _id: membership._id },
-        { $set: { role: "ADMIN" } },
-        opts,
-      );
-      await ConversationMember.updateOne(
-        { _id: targetMembership._id },
-        { $set: { role: "OWNER" } },
-        opts,
-      );
-    };
+    await transferGroupOwnership({
+      ownerMembershipId: membership.id,
+      targetMembershipId: targetMembership.id,
+    });
 
-    const session = await mongoose.startSession();
-    try {
-      await session.withTransaction(() => applyTransfer(session));
-    } catch (txError) {
-      // Standalone MongoDB instances do not support multi-document transactions.
-      if (txError?.code === 20 || /replica set/i.test(txError?.message || "")) {
-        await applyTransfer(null);
-      } else {
-        throw txError;
-      }
-    } finally {
-      await session.endSession();
-    }
-
-    const newOwnerUser = await User.findById(newOwnerId).select("fullName").lean();
+    const newOwnerUser = await prisma.user.findUnique({
+      where: { id: newOwnerId },
+      select: { fullName: true },
+    });
     await createSystemMessage({
       conversationId: groupId,
       actor,
